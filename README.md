@@ -13,7 +13,7 @@
   <img alt="Codé avec l'IA" src="https://img.shields.io/badge/cod%C3%A9%20avec-l'IA-a371f7?style=flat-square">
   <img alt="Electron 39" src="https://img.shields.io/badge/Electron-39-47848F?style=flat-square&logo=electron&logoColor=white">
   <img alt="React 19" src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white">
-  <a href="LICENSE"><img alt="Licence : tous droits réservés" src="https://img.shields.io/badge/licence-tous%20droits%20r%C3%A9serv%C3%A9s-c586c0?style=flat-square"></a>
+  <a href="LICENSE"><img alt="Licence MIT" src="https://img.shields.io/badge/licence-MIT-c586c0?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -417,5 +417,9 @@ Style du code : Prettier, sans points-virgules, guillemets simples, largeur 100.
 
 Conçu et dirigé par **[4URE1](https://github.com/4ure1)**, développé avec l'aide de l'IA.
 
-© 2026 4URE1. Tous droits réservés : voir [`LICENSE`](LICENSE). Aucune copie, modification ni
-redistribution sans autorisation écrite de l'auteur. Le logiciel est fourni « en l'état », sans garantie.
+Publié sous **licence MIT** (voir [`LICENSE`](LICENSE)) : vous pouvez utiliser, modifier et partager
+NOTE-APP librement, à condition de **mentionner 4URE1** en gardant la ligne « Copyright (c) 2026 4URE1 »
+et le texte de la licence dans toute copie. Le logiciel est fourni « en l'état », sans garantie.
+
+Si NOTE-APP vous sert ou vous inspire, un lien vers [github.com/4ure1](https://github.com/4ure1) fait
+toujours plaisir.

@@ -1,19 +1,32 @@
-NOTE-APP
+MIT License
+
 Copyright (c) 2026 4URE1 — https://github.com/4ure1
-Dépôt : https://github.com/4ure1/NOTE-APP
+Repository: https://github.com/4ure1/NOTE-APP
 
-Tous droits réservés.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-Ce logiciel, son code source, son design system (thème, snippets, modèles) et sa documentation sont la
-propriété de 4URE1. Sans autorisation écrite préalable de l'auteur, il est interdit de les copier, de les
-modifier, de les redistribuer, de les publier, d'en concéder une licence ou de les vendre, en tout ou en
-partie.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-La consultation du code sur GitHub ne confère aucun droit d'utilisation, de reproduction ou de
-modification.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-LE LOGICIEL EST FOURNI « EN L'ÉTAT », SANS GARANTIE D'AUCUNE SORTE, EXPRESSE OU IMPLICITE. EN AUCUN CAS
-L'AUTEUR NE POURRA ÊTRE TENU RESPONSABLE D'UN DOMMAGE, D'UNE PERTE DE DONNÉES OU DE TOUTE AUTRE
-RÉCLAMATION LIÉE AU LOGICIEL OU À SON UTILISATION.
+---
 
-Pour toute demande d'autorisation : https://github.com/4ure1
+Résumé en français (le texte anglais ci-dessus fait foi) :
+
+Vous pouvez utiliser, copier, modifier, fusionner, publier, distribuer, sous-licencier et vendre ce
+logiciel, gratuitement et sans restriction, à une seule condition : garder la mention
+« Copyright (c) 2026 4URE1 » et ce texte de licence dans toute copie ou partie importante du logiciel.
+Le logiciel est fourni « en l'état », sans aucune garantie ; l'auteur n'est responsable d'aucun dommage
+ni d'aucune perte de données liés à son utilisation.

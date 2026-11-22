@@ -1,4 +1,4 @@
-/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Tous droits réservés. */
+/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Licence MIT. */
 // Coffres-forts côté interface : lecture de la liste et actions communes (sélecteur, Paramètres, écran de choix)
 import { useCallback, useEffect, useState } from 'react'
 import type { VaultInfo } from '../../../shared/vaults'

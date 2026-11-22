@@ -39,7 +39,7 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   le contenu renvoyé par le renderer et abandonne si une note a changé depuis `prepare`.
 - `src/renderer/src/App.tsx` (~6 200 lignes) : tout l'état de l'app (useState, pas de store),
   passé aux composants par props. `components/CodeWorkspace.tsx` = Monaco + aperçu iframe.
-- Auteur : 4URE1 (https://github.com/4ure1), tous droits réservés (`LICENSE`). Nom et liens dans
+- Auteur : 4URE1 (https://github.com/4ure1), licence MIT (`LICENSE` : usage libre, mention de 4URE1 obligatoire). Nom et liens dans
   `src/shared/credits.ts` (Paramètres, fenêtre « À propos », console) ; `package.json` (author, repository) et
   `electron-builder.yml` (copyright) le reprennent. En-tête `/*! … */` (gardé au build) dans les fichiers essentiels.
 - Nouvelle note : HTML par défaut (`create-note`, Sidebar, App ; Markdown seulement pour un nom en `.md` ou sur

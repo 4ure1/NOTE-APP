@@ -1,4 +1,4 @@
-/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Tous droits réservés. */
+/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Licence MIT. */
 // Coffres-forts : liste des dossiers de notes enregistrés (rangée dans <userData>/app-setup.json).
 // Logique pure, sans accès disque : le main valide les dossiers et écrit le fichier.
 

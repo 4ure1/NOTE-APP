@@ -1,4 +1,4 @@
-/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Tous droits réservés. */
+/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Licence MIT. */
 import { app, shell, BrowserWindow, ipcMain, session, dialog, protocol, net, Menu } from 'electron'
 import path, { join } from 'path'
 import { pathToFileURL } from 'url'

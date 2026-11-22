@@ -1,4 +1,4 @@
-/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Tous droits réservés. */
+/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Licence MIT. */
 /**
  * Contenu d'une note HTML fraîchement créée : page reliée au thème partagé des notes
  * (.theme/notes.css, voir notesTheme.ts), un titre, quelques repères pour démarrer et la carte animée

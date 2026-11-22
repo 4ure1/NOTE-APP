@@ -1,4 +1,4 @@
-/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Tous droits réservés. */
+/*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Licence MIT. */
 import { useState, useEffect, useRef, useMemo } from 'react'
 import Editor, { loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'

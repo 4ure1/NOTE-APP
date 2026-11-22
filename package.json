@@ -72,7 +72,7 @@
   "bugs": {
     "url": "https://github.com/4ure1/NOTE-APP/issues"
   },
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "private": true,
   "overrides": {
     "dompurify": "3.4.17"
