@@ -68,7 +68,11 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
     'TEMPLATE'
   ]
   // Classes du thème des notes (theme.css) : gardées
+  // Mise en forme (barre de mise en forme, alignement, bordures) : reconnue par son préfixe
+  const STYLE_CLASS =
+    /^(hl-(yellow|green|blue|pink|orange)|ff-(serif|sans|mono)|fs-(small|large|xlarge|[0-9]{1,2})|ta-(left|center|right|justify)|al-(left|center|right)|bd|bd-(red|orange|yellow|green|teal|blue|purple|brown|dashed|dotted|double|thick|square|pill))$/
   const THEME_CLASSES = [
+    'base',
     'b',
     't',
     'y',
@@ -178,7 +182,8 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
     const kept: string[] = []
     const list = (el.getAttribute('class') || '').split(' ')
     for (const c of list)
-      if (c && THEME_CLASSES.indexOf(c) !== -1 && kept.indexOf(c) === -1) kept.push(c)
+      if (c && (THEME_CLASSES.indexOf(c) !== -1 || STYLE_CLASS.test(c)) && kept.indexOf(c) === -1)
+        kept.push(c)
     return kept.join(' ')
   }
 

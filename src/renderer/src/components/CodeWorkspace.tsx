@@ -31,6 +31,7 @@ import { installBlockDrag } from '../utils/blockDrag'
 import { createUndoHistory } from '../utils/undoHistory'
 import { installTableTools } from '../utils/tableTools'
 import { installFormatToolbar } from '../utils/formatToolbar'
+import { createNoteStyle } from '../utils/noteStyle'
 import { sanitizePastedHtml } from '../utils/pasteSanitize'
 import { rankSnippets } from '../utils/snippetRanking'
 import { enterJumpsToNextListField } from '../utils/listFieldEnter'
@@ -488,6 +489,9 @@ export const prepareHtmlPreview = (
         // src/shared/tableTools.ts (fonction autonome)
         var installTableTools = ${installTableTools.toString()};
         var installFormatToolbar = ${installFormatToolbar.toString()};
+        // Alignement et bordures (barre de mise en forme, blocs, clic droit) : src/shared/noteStyle.ts
+        var createNoteStyle = ${createNoteStyle.toString()};
+        var noteStyle = createNoteStyle(document);
         // Collage riche nettoyé : src/shared/pasteSanitize.ts (fonction autonome)
         var sanitizePastedHtml = ${sanitizePastedHtml.toString()};
         // Défilement voulu par l'utilisateur : source de src/shared/scrollIntent.ts (fonction autonome)
@@ -568,15 +572,18 @@ export const prepareHtmlPreview = (
         // Barre de mise en forme au-dessus d'un texte sélectionné (src/shared/formatToolbar.ts)
         installFormatToolbar(document, {
           onChange: function() { updateEditingColorOutline(); emitDocChange(); },
+          style: noteStyle,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
         });
         var tableTools = installTableTools(document, {
+          style: noteStyle,
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
         });
         installBlockDrag(document, {
+          style: noteStyle,
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
@@ -846,7 +853,8 @@ export const prepareHtmlPreview = (
         var pendingExitNbsp = null;
         var COLOR_CLASSES = ['b', 't', 'y', 'o', 'l', 'g', 'p', 'a', 'r', 'base', 'k', 'f', 's', 'n', 'c', 'keyword', 'kw',
           'hl-yellow', 'hl-green', 'hl-blue', 'hl-pink', 'hl-orange', 'ff-serif', 'ff-sans', 'ff-mono',
-          'fs-small', 'fs-large', 'fs-xlarge'];
+          'fs-small', 'fs-large', 'fs-xlarge', 'bd'];
+        [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72].forEach(function(n) { COLOR_CLASSES.push('fs-' + n); });
         // Éléments en ligne qui portent une couleur ou une mise en forme (/h…, /g…, /couleur, /hblank)
         var INLINE_FORMAT_NAMES = ['SPAN', 'MARK', 'CODE', 'FONT', 'STRONG', 'EM', 'B', 'I', 'U'];
 

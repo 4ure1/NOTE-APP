@@ -6,6 +6,7 @@
  *   ligne ou une colonne, diviser une case ou une colonne en deux, fusionner des cases, vider ;
  *   les colonnes tiennent compte des cases fusionnées (colspan / rowspan) ;
  * - clic droit sur une carte (.node, .step) : couleur de la carte ;
+ * - clic droit sur une case, une carte, une liste ou une image : alignement et bordure (noteStyle.ts) ;
  * - Tab / Maj+Tab : case suivante / précédente, Tab dans la dernière case ajoute une ligne.
  *
  * Les fonds sont des classes du thème (bg-red…), les couleurs de carte aussi (.node.red, .step.purple).
@@ -15,10 +16,14 @@
  * d'aperçu (CodeWorkspace.tsx) via toString().
  */
 
+import type { NoteStyle } from './noteStyle'
+
 export interface TableToolsOptions {
   onChange: () => void
   beforeChange?: () => void
   isEnabled: () => boolean
+  /** Alignement et bordures du menu ; absent : pas affichés. */
+  style?: NoteStyle
 }
 
 export interface TableTools {
@@ -484,6 +489,8 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
       '.nf-ctx-item.nf-danger:hover{background:rgba(239,68,68,0.18);}',
       '.nf-ctx-item.nf-off{opacity:.4;pointer-events:none;}',
       '.nf-ctx-item.nf-on{color:#38bdf8;}',
+      '.nf-ctx-style{padding:0 5px 4px;}',
+      '.nf-ctx{max-height:calc(100vh - 12px);overflow:auto;box-sizing:border-box;}',
       '.nf-ctx-sep{height:1px;margin:4px 6px;background:rgba(255,255,255,0.08);}'
     ].join('')
     doc.head.appendChild(style)
@@ -610,12 +617,66 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     return cells.every((c) => !BG.some((b) => c.classList.contains('bg-' + b))) ? '' : '?'
   }
 
+  /** Rangées d'alignement et de bordure ; le menu reste ouvert pour enchaîner les réglages. */
+  function styleRows(
+    container: HTMLElement,
+    els: Element[],
+    parts: { text?: string; block?: string; border?: string },
+    blocks: Element[] = els
+  ): void {
+    const style = options.style
+    if (!style || !els.length) return
+    const run = (change: () => Element[]): void => {
+      before()
+      const changed = change()
+      drawSelection()
+      if (changed.length) options.onChange()
+    }
+    const add = (label: string, content: HTMLElement): void => {
+      title(container, label)
+      const holder = doc.createElement('div')
+      holder.className = 'nf-ctx-style'
+      holder.appendChild(content)
+      container.appendChild(holder)
+    }
+    if (parts.text) {
+      add(
+        parts.text,
+        style.alignRow(
+          'text',
+          () => style.textAlignOf(els),
+          (v) => run(() => style.setTextAlign(els, v))
+        )
+      )
+    }
+    if (parts.block) {
+      add(
+        parts.block,
+        style.alignRow(
+          'block',
+          () => style.blockAlignOf(blocks),
+          (v) => run(() => style.setBlockAlign(blocks, v))
+        )
+      )
+    }
+    if (parts.border) {
+      add(
+        parts.border,
+        style.borderPanel(
+          () => style.borderOf(els[0]),
+          (t) => run(() => style.setBorder(els, t))
+        )
+      )
+    }
+  }
+
   function openMenu(
     x: number,
     y: number,
     cells: Element[],
     card: Element | null,
-    list: Element | null = null
+    list: Element | null = null,
+    image: Element | null = null
   ): void {
     closeMenu()
     ensureStyle()
@@ -628,6 +689,16 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
       const spans = hasRowSpans(table)
       title(m, cells.length > 1 ? 'Fond des ' + cells.length + ' cases' : 'Fond de la case')
       swatches(m, BG, currentBg(cells), 'Aucun fond', (c) => setBackground(cells, c))
+      separator(m)
+      styleRows(
+        m,
+        cells,
+        {
+          text: cells.length > 1 ? 'Texte des cases' : 'Texte de la case',
+          block: 'Place du tableau'
+        },
+        [table]
+      )
       separator(m)
       const first = cells[0]
       const last = cells[cells.length - 1]
@@ -668,6 +739,7 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
       const marker = BG.find((c) => list.classList.contains('mk-' + c)) || ''
       title(m, 'Couleur des puces')
       swatches(m, BG, marker, 'Couleur du texte', (c) => setListMarkerColor(list, c))
+      styleRows(m, [list], { block: 'Place de la liste', border: 'Bordure de la liste' })
     }
     if (card) {
       if (cells.length || list) separator(m)
@@ -676,6 +748,18 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
       const current = cardColors.find((c) => card.classList.contains(c)) || ''
       title(m, 'Couleur de la carte')
       swatches(m, cardColors, current, isNode ? 'Gris' : 'Bleu', (c) => setCardColor(card, c))
+      // Carte d'un canvas : sa place se règle en la déplaçant
+      const free = !card.closest('.canvas')
+      if (!cells.length && !list) {
+        styleRows(m, [card], {
+          block: free ? 'Place de la carte' : '',
+          border: isNode ? '' : 'Bordure de la carte'
+        })
+      }
+    }
+    if (image) {
+      if (cells.length || list || card) separator(m)
+      styleRows(m, [image], { block: "Place de l'image", border: "Bordure de l'image" })
     }
     doc.documentElement.appendChild(m)
     // Reste dans la fenêtre
@@ -737,7 +821,8 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     // Liste : seulement hors tableau (dans une case, le menu des cases reste prioritaire)
     const listEl = cell ? null : target.closest('ul, ol')
     const list = listEl && doc.body && doc.body.contains(listEl) ? listEl : null
-    if (!cell && !card && !list) return
+    const image = options.style && target.nodeName === 'IMG' ? target : null
+    if (!cell && !card && !list && !image) return
     e.preventDefault()
     let cells: Element[] = []
     if (cell) {
@@ -747,7 +832,7 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
         cells = fromText.length > 1 && fromText.indexOf(cell) !== -1 ? fromText : [cell]
       }
     }
-    openMenu(e.clientX, e.clientY, cells, card, list)
+    openMenu(e.clientX, e.clientY, cells, card, list, image)
   }
 
   function cellAfterTab(cell: Element, backwards: boolean): Element | null {

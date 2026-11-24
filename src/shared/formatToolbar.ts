@@ -5,7 +5,9 @@
  * - surlignage : .hl-yellow .hl-green .hl-blue .hl-pink .hl-orange ;
  * - police : .ff-serif .ff-sans .ff-mono ; taille en points comme dans Word : .fs-8 … .fs-72 (menu des
  *   tailles, A− / A+ passent à la taille voisine) ; .fs-small .fs-large .fs-xlarge restent reconnues ;
- * - gras, italique, souligné : <strong>, <em>, <u> (bascule).
+ * - gras, italique, souligné : <strong>, <em>, <u> (bascule) ;
+ * - alignement du paragraphe (.ta-*) et bordure (.bd) du texte ou du paragraphe : src/shared/noteStyle.ts,
+ *   passé en option (style).
  * Le texte mis en forme est un <span> que le halo bleu de l'aperçu entoure quand le curseur y est,
  * et dont Tab fait sortir (CodeWorkspace.tsx). Un texte déjà mis en forme sélectionné en entier est
  * modifié sur place au lieu d'être emballé une deuxième fois.
@@ -14,12 +16,26 @@
  * d'aperçu (CodeWorkspace.tsx) via toString().
  */
 
-export type FormatKind = 'color' | 'highlight' | 'font' | 'size' | 'bold' | 'italic' | 'underline'
+import type { NoteStyle } from './noteStyle'
+
+export type FormatKind =
+  | 'color'
+  | 'highlight'
+  | 'font'
+  | 'size'
+  | 'bold'
+  | 'italic'
+  | 'underline'
+  | 'align'
+  | 'border'
+  | 'block-border'
 
 export interface FormatToolbarOptions {
   onChange: () => void
   beforeChange?: () => void
   isEnabled: () => boolean
+  /** Alignement et bordures ; absent : leurs boutons ne sont pas affichés. */
+  style?: NoteStyle
 }
 
 export interface FormatToolbar {
@@ -70,6 +86,7 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
     'FIGCAPTION'
   ]
   const view = doc.defaultView
+  const noteStyle = options.style
   let bar: HTMLElement | null = null
 
   const isElement = (n: Node | null): n is Element => !!n && n.nodeType === 1
@@ -125,6 +142,18 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
       if (texts.length > 1 && node.data.trim() === '') continue
       out.push(node)
     }
+    return out
+  }
+
+  /** Sans les espaces du début et de la fin de la sélection (une bordure les encadrerait). */
+  function trimEnds(texts: Text[]): Text[] {
+    const out = texts.filter((t) => t.data.trim() !== '')
+    if (!out.length) return out
+    const lead = out[0].data.length - out[0].data.trimStart().length
+    if (lead) out[0] = out[0].splitText(lead)
+    const last = out[out.length - 1]
+    const end = last.data.trimEnd().length
+    if (end < last.data.length) last.splitText(end)
     return out
   }
 
@@ -198,8 +227,20 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
     if (!sel || !sel.rangeCount || sel.isCollapsed) return []
     const range = sel.getRangeAt(0)
     if (!doc.body || !doc.body.contains(range.commonAncestorContainer)) return []
+    // Paragraphes entiers : rien n'est découpé ni emballé
+    if (noteStyle && (kind === 'align' || kind === 'block-border')) {
+      const blocks = noteStyle.textBlocks(range)
+      if (!blocks.length) return []
+      if (options.beforeChange) options.beforeChange()
+      const changed =
+        kind === 'align'
+          ? noteStyle.setTextAlign(blocks, value)
+          : noteStyle.setBorder(blocks, value)
+      if (changed.length) options.onChange()
+      return changed
+    }
     // Découper les nœuds de texte ne change pas la note ; l'instantané d'annulation vient ensuite
-    const texts = selectedTexts(range)
+    const texts = kind === 'border' ? trimEnds(selectedTexts(range)) : selectedTexts(range)
     if (!texts.length) return []
     if (options.beforeChange) options.beforeChange()
     const touched: Element[] = []
@@ -216,6 +257,24 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
           if (isElement(parent)) touched.push(parent)
         } else if (!wrappers[i]) {
           touched.push(wrap(t, tag))
+        }
+      })
+    } else if (kind === 'border') {
+      if (!noteStyle) return []
+      texts.forEach((t) => {
+        const span = wholeWrapper(t, 'SPAN')
+        if (!span) {
+          if (value === 'none') return
+          touched.push(wrap(t, 'SPAN'))
+          noteStyle.setBorder([touched[touched.length - 1]], value)
+          return
+        }
+        if (!noteStyle.setBorder([span], value).length) return
+        if (span.attributes.length) touched.push(span)
+        else {
+          const parent = span.parentNode
+          unwrap(span)
+          if (isElement(parent)) touched.push(parent)
         }
       })
     } else {
@@ -263,7 +322,8 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
     style.id = 'nf-format-toolbar-style'
     style.setAttribute(HELPER, 'true')
     style.textContent = [
-      '.nf-fmt{position:fixed;z-index:2147483600;display:flex;align-items:center;gap:2px;padding:4px;',
+      '.nf-fmt{position:fixed;z-index:2147483600;display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px;',
+      'max-width:calc(100vw - 12px);box-sizing:border-box;',
       'border-radius:8px;background:#26292e;border:1px solid #3a3f46;box-shadow:0 10px 26px rgba(0,0,0,.45);',
       "font:13px/1 'Segoe UI',system-ui,sans-serif;color:#d4d4d8;user-select:none;}",
       '.nf-fmt button{display:grid;place-items:center;min-width:24px;height:24px;padding:0 4px;border:none;',
@@ -277,7 +337,12 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
       '.nf-size-list{position:absolute;top:calc(100% + 4px);max-height:240px;overflow:auto;padding:4px;',
       'border-radius:8px;background:#26292e;border:1px solid #3a3f46;box-shadow:0 10px 26px rgba(0,0,0,.45);}',
       '.nf-size-list button{display:block;width:56px;height:24px;text-align:left;padding:0 8px;}',
-      '.nf-size-list button.nf-on{color:#38bdf8;}'
+      '.nf-size-list button.nf-on{color:#38bdf8;}',
+      '.nf-fmt-border{position:absolute;top:calc(100% + 4px);padding:4px;border-radius:8px;',
+      'background:#26292e;border:1px solid #3a3f46;box-shadow:0 10px 26px rgba(0,0,0,.45);}',
+      '.nf-fmt-target{display:flex;gap:2px;padding:2px 4px 4px;}',
+      '.nf-fmt-target button{flex:1;}',
+      '.nf-fmt-target button.nf-on{background:rgba(56,189,248,.18);color:#38bdf8;}'
     ].join('')
     doc.head.appendChild(style)
   }
@@ -353,6 +418,62 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
     return picker
   }
 
+  /** Élément dont la bordure est affichée : <span> qui couvre le début de la sélection, ou son paragraphe. */
+  function borderTarget(onBlock: boolean): Element | null {
+    const sel = doc.getSelection()
+    if (!noteStyle || !sel || !sel.rangeCount) return null
+    const range = sel.getRangeAt(0)
+    if (onBlock) return noteStyle.textBlocks(range)[0] || null
+    let n: Node | null = range.startContainer
+    if (n.nodeType === 3) n = n.parentNode
+    while (n && isElement(n) && BLOCK_TAGS.indexOf(n.nodeName.toUpperCase()) === -1) {
+      if (n.classList.contains('bd')) return n
+      n = n.parentNode
+    }
+    return null
+  }
+
+  // Bordure du texte sélectionné ou de tout le paragraphe, ouverte sous son bouton
+  function borderPicker(barEl: HTMLElement, style: NoteStyle): HTMLButtonElement {
+    let panel: HTMLElement | null = null
+    let onBlock = false
+    const open = (): void => {
+      if (panel) panel.remove()
+      const p = doc.createElement('div')
+      p.className = 'nf-fmt-border'
+      const target = doc.createElement('div')
+      target.className = 'nf-fmt-target'
+      const choice = (label: string, block: boolean): void => {
+        const b = button(label, 'Bordure autour : ' + label.toLowerCase(), () => {
+          onBlock = block
+          open()
+        })
+        if (block === onBlock) b.className = 'nf-on'
+        target.appendChild(b)
+      }
+      choice('Texte', false)
+      choice('Paragraphe', true)
+      p.appendChild(target)
+      p.appendChild(
+        style.borderPanel(
+          () => style.borderOf(borderTarget(onBlock)),
+          (token) => apply(onBlock ? 'block-border' : 'border', token)
+        )
+      )
+      barEl.appendChild(p)
+      p.style.left =
+        Math.max(0, Math.min(picker.offsetLeft, barEl.clientWidth - p.offsetWidth)) + 'px'
+      panel = p
+    }
+    const picker = button('Bordure &#9662;', 'Bordure du texte ou du paragraphe', () => {
+      if (panel && panel.isConnected) {
+        panel.remove()
+        panel = null
+      } else open()
+    })
+    return picker
+  }
+
   function build(): HTMLElement {
     ensureStyle()
     const b = doc.createElement('div')
@@ -425,6 +546,24 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
     b.appendChild(button('<b>G</b>', 'Gras', () => apply('bold', '')))
     b.appendChild(button('<i>I</i>', 'Italique', () => apply('italic', '')))
     b.appendChild(button('<u>S</u>', 'Souligné', () => apply('underline', '')))
+    if (noteStyle) {
+      const style = noteStyle
+      separator(b)
+      b.appendChild(
+        style.alignRow(
+          'text',
+          () => {
+            const sel = doc.getSelection()
+            return sel && sel.rangeCount
+              ? style.textAlignOf(style.textBlocks(sel.getRangeAt(0)))
+              : ''
+          },
+          (value) => apply('align', value)
+        )
+      )
+      separator(b)
+      b.appendChild(borderPicker(b, style))
+    }
     return b
   }
 
@@ -458,7 +597,17 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
   }
 
   if (view) {
-    view.addEventListener('mouseup', () => setTimeout(refresh, 0), true)
+    view.addEventListener(
+      'mouseup',
+      (e: MouseEvent) => {
+        // Clic sur une autre interface de l'aperçu (poignée, menu…) : la barre ne revient pas
+        const el = e.target as Element | null
+        const other = el && el.closest ? el.closest('[' + HELPER + ']') : null
+        if (other && other !== bar) return
+        setTimeout(refresh, 0)
+      },
+      true
+    )
     view.addEventListener(
       'keyup',
       (e: KeyboardEvent) => {
@@ -467,14 +616,13 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
       },
       true
     )
-    view.addEventListener(
-      'mousedown',
-      (e: MouseEvent) => {
-        if (bar && e.target instanceof Node && bar.contains(e.target)) return
-        hide()
-      },
-      true
-    )
+    const hideOutside = (e: Event): void => {
+      if (bar && e.target instanceof Node && bar.contains(e.target)) return
+      hide()
+    }
+    view.addEventListener('mousedown', hideOutside, true)
+    // La poignée d'un bloc annule son pointerdown : pas de mousedown ensuite
+    view.addEventListener('pointerdown', hideOutside, true)
     view.addEventListener('scroll', hide, true)
     doc.addEventListener('selectionchange', () => {
       const sel = doc.getSelection()

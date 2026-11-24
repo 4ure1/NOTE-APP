@@ -512,3 +512,46 @@ kbd{
 .fs-36{ font-size: 36pt; }
 .fs-48{ font-size: 48pt; }
 .fs-72{ font-size: 72pt; }
+
+/* Alignement du texte (barre de mise en forme, clic droit sur une case) */
+.ta-left{ text-align: left; }
+.ta-center{ text-align: center; }
+.ta-right{ text-align: right; }
+.ta-justify{ text-align: justify; }
+li.ta-center, li.ta-right, ul.ta-center, ul.ta-right, ol.ta-center, ol.ta-right{ list-style-position: inside; }
+
+/* Place d'un bloc, d'un tableau ou d'une image dans son conteneur : largeur du contenu, puis marges */
+:is(.al-left, .al-center, .al-right):not(img, .canvas, .duo, .nodes){ width: fit-content; max-width: 100%; }
+.duo.al-left, .duo.al-center, .duo.al-right{ width: 70%; }
+img.al-left, img.al-center, img.al-right{ display: block; }
+.al-left{ margin-left: 0 !important; margin-right: auto !important; }
+.al-center{ margin-left: auto !important; margin-right: auto !important; }
+.al-right{ margin-left: auto !important; margin-right: 0 !important; }
+.nodes.al-left{ justify-content: flex-start; }
+.nodes.al-center{ justify-content: center; }
+.nodes.al-right{ justify-content: flex-end; }
+:is(.nodes.al-left, .nodes.al-center, .nodes.al-right) > .node{ flex: 0 1 220px; }
+.nodes > :is(.node.al-left, .node.al-center, .node.al-right){ flex: 0 1 auto; }
+
+/* Bordures (texte et blocs) */
+.bd{ --bd: #8b949e; border: 1.5px solid var(--bd) !important; }
+.bd-red{ --bd: #ef4444; }
+.bd-orange{ --bd: #e0823d; }
+.bd-yellow{ --bd: #d4b13a; }
+.bd-green{ --bd: #57ab5a; }
+.bd-teal{ --bd: #3fb9a8; }
+.bd-blue{ --bd: #4a8fe7; }
+.bd-purple{ --bd: #a371f7; }
+.bd-brown{ --bd: #a08065; }
+.bd.bd-dashed{ border-style: dashed !important; }
+.bd.bd-dotted{ border-style: dotted !important; }
+.bd.bd-thick{ border-width: 4px !important; }
+.bd.bd-double{ border-style: double !important; border-width: 4px !important; }
+.bd.bd-double.bd-thick{ border-width: 7px !important; }
+span.bd, strong.bd, em.bd, code.bd{ padding: 1px 6px; border-radius: 6px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+p.bd, h1.bd, h2.bd, h3.bd, h4.bd, h5.bd, h6.bd, blockquote.bd, details.bd{ padding: 10px 16px; border-radius: 8px; }
+ul.bd, ol.bd{ padding-top: 8px; padding-bottom: 8px; padding-right: 16px; border-radius: 8px; }
+img.bd{ border-radius: 8px; }
+.bd.bd-square{ border-radius: 0 !important; }
+.bd.bd-pill{ border-radius: 1.6em !important; }
+table.bd.bd-square > * > tr > *{ border-radius: 0 !important; }

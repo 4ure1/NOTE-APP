@@ -204,6 +204,10 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   de texte brut : `pasteText` (un paragraphe par ligne). Conversion des balises tapées et Emmet : seulement dans un bloc sans balise
   (sinon perte de la mise en forme). Surlignage des champs de snippet en `background-image` : Chrome recopiait
   un `background-color` en style inline (fond bleu resté) ; `cleanPreviewDocument` retire ces anciens fonds.
+- Alignement et bordures : classes du thème `.ta-*` (texte), `.al-*` (place d'un bloc ou d'une image), `.bd` + `.bd-*`,
+  posées par `createNoteStyle` (`src/shared/noteStyle.ts`, boutons compris), partagé par la barre de mise en forme, la
+  barre des blocs et le clic droit (option `style`). Une nouvelle classe de mise en forme doit être reconnue par
+  `STYLE_CLASS` (`pasteSanitize.ts`), sinon elle est perdue au collage. Export Word : aucune mise en forme (texte seul).
 - Fermeture auto dans l'aperçu : `createAutoPairs` (`src/shared/autoPairs.ts`) : `( [ {` partout, `"` dans le code
   seulement, jamais `'` (français) ; inactif pendant une session de champs de snippet. Monaco : `monacoConfig.ts`.
 - Ctrl+Maj+H (`utils/codeHighlighter.ts`) ne colore que les blocs en texte simple et ne remplace que leur texte

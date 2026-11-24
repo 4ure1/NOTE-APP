@@ -40,6 +40,15 @@ describe('handleEnter : paragraphes', () => {
     expect(caret().offset).toBe(0)
   })
 
+  it('garde l’alignement du texte d’une ligne à l’autre, pas la bordure', () => {
+    document.body.innerHTML = '<p class="ta-center bd">Bonjour monde</p>'
+    setCaret(textNode('p'), 7)
+    editing.handleEnter(document)
+    expect(document.body.innerHTML).toBe(
+      '<p class="ta-center bd">Bonjour</p><p class="ta-center"> monde</p>'
+    )
+  })
+
   it('au bout d’un texte coloré : nouvelle ligne avec sa propre copie de la couleur', () => {
     document.body.innerHTML = '<p>Mot <span class="o" data-nf-editing-color="">orange</span></p>'
     setCaret(textNode('span'), 6)

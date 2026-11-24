@@ -255,6 +255,12 @@ export function createPreviewEditing(): PreviewEditing {
     const atEnd = isEmptyContent(after.cloneContents())
 
     const fresh = doc.createElement(newTag)
+    // Alignement du texte gardé d'une ligne à l'autre (comme dans Word) ; un titre n'est pas prolongé
+    if (block.nodeName === fresh.nodeName) {
+      ;['ta-left', 'ta-center', 'ta-right', 'ta-justify'].forEach((c) => {
+        if (block.classList.contains(c)) fresh.classList.add(c)
+      })
+    }
     if (atStart && !atEnd) {
       // Curseur au début d'un bloc rempli : ligne vide au-dessus, le curseur reste dans le bloc
       fresh.appendChild(doc.createElement('br'))

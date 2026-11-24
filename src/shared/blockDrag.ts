@@ -15,11 +15,15 @@
  * d'aperçu (CodeWorkspace.tsx) via toString().
  */
 
+import type { NoteStyle } from './noteStyle'
+
 export interface BlockDragOptions {
   onChange: () => void
   /** Appelé juste avant de modifier la note (instantané pour l'annulation). */
   beforeChange?: () => void
   isEnabled: () => boolean
+  /** Alignement et bordures des blocs sélectionnés ; absent : leurs boutons ne sont pas affichés. */
+  style?: NoteStyle
 }
 
 export interface BlockDrag {
@@ -39,6 +43,9 @@ export interface BlockDrag {
   /** Supprime / duplique les blocs sélectionnés (Suppr, Ctrl+D). */
   deleteSelected(): void
   duplicateSelected(): void
+  /** Place les blocs sélectionnés dans leur conteneur ('left', 'center', 'right', '' = pleine largeur). */
+  alignSelected(value: string): void
+  borderSelected(token: string): void
 }
 
 export function installBlockDrag(doc: Document, options: BlockDragOptions): BlockDrag {
@@ -287,7 +294,15 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       '.nf-bd-bar span{color:#a1a1aa;padding:3px 8px;}',
       '.nf-bd-bar button{all:unset;padding:3px 9px;border-radius:5px;cursor:pointer;color:#e4e4e7;}',
       '.nf-bd-bar button:hover{background:rgba(56,189,248,0.18);color:#fff;}',
-      '.nf-bd-bar button.nf-danger:hover{background:rgba(239,68,68,0.22);}'
+      '.nf-bd-bar button.nf-danger:hover{background:rgba(239,68,68,0.22);}',
+      '.nf-bd-bar .nf-ns-row{flex-wrap:nowrap;}',
+      '.nf-bd-bar .nf-ns-gap{padding:0;}',
+      '.nf-bd-bar .nf-ns-row button{box-sizing:border-box;width:26px;height:24px;padding:0;display:grid;',
+      'place-items:center;}',
+      '.nf-bd-bar .nf-ns-row button.nf-on{background:rgba(56,189,248,.18);color:#38bdf8;}',
+      '.nf-bd-border{position:absolute;right:0;bottom:calc(100% + 4px);padding:4px;border-radius:8px;',
+      'background:#202024;border:1px solid rgba(255,255,255,0.14);box-shadow:0 8px 22px rgba(0,0,0,0.45);}',
+      '.nf-bd-border.nf-below{bottom:auto;top:calc(100% + 4px);}'
     ].join('')
     doc.head.appendChild(style)
   }
@@ -721,6 +736,8 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
   // ---------- Sélection de blocs (clic sur la poignée ; Ctrl/Maj+clic pour en ajouter) ----------
   let picked: Element[] = []
   let selLayer: HTMLElement | null = null
+  // Réglages de bordure ouverts sous la barre d'actions
+  let borderOpen = false
 
   function inDocOrder(list: Element[]): Element[] {
     return list.slice().sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))
@@ -734,7 +751,10 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     }
     if (selLayer.parentNode !== doc.documentElement) doc.documentElement.appendChild(selLayer)
     while (selLayer.firstChild) selLayer.removeChild(selLayer.firstChild)
-    if (!picked.length) return
+    if (!picked.length) {
+      borderOpen = false
+      return
+    }
     picked.forEach((b) => {
       const r = pageRect(b)
       const box = doc.createElement('div')
@@ -752,6 +772,10 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     const count = doc.createElement('span')
     count.textContent = picked.length > 1 ? picked.length + ' blocs' : '1 bloc'
     bar.appendChild(count)
+    if (options.style) {
+      const style = options.style
+      bar.appendChild(style.alignRow('block', () => style.blockAlignOf(picked), alignSelected))
+    }
     const actions: Array<[string, string, string]> = [
       ['duplicate', 'Dupliquer', 'Ctrl+D'],
       ['delete', 'Supprimer', 'Suppr']
@@ -765,7 +789,25 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       if (act === 'delete') b.className = 'nf-danger'
       bar.appendChild(b)
     })
-    bar.style.left = first.left + first.width - 4 + 'px'
+    if (options.style) {
+      const style = options.style
+      const b = doc.createElement('button')
+      b.setAttribute('type', 'button')
+      b.setAttribute('data-act', 'border')
+      b.textContent = 'Bordure'
+      b.title = 'Bordure des blocs sélectionnés'
+      bar.insertBefore(b, bar.querySelector('[data-act="duplicate"]'))
+      if (borderOpen) {
+        const p = doc.createElement('div')
+        // Au-dessus de la barre, pour voir le bloc changer ; dessous s'il n'y a pas la place
+        const top = inDocOrder(picked)[0].getBoundingClientRect().top
+        p.className = 'nf-bd-border' + (top < 150 ? ' nf-below' : '')
+        p.appendChild(style.borderPanel(() => style.borderOf(picked[0] || null), borderSelected))
+        bar.appendChild(p)
+      }
+    }
+    // Bloc étroit (aligné) : la barre reste dans la page, à gauche comme à droite
+    bar.style.left = Math.max(first.left + first.width - 4, 420) + 'px'
     bar.style.top = Math.max(0, first.top - 34) + 'px'
     selLayer.appendChild(bar)
   }
@@ -815,16 +857,53 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     options.onChange()
   }
 
+  /** Canvas sans largeur : il prendrait toute la page, la place ne se verrait pas. */
+  function fitCanvas(canvas: HTMLElement): void {
+    if (canvas.style.width) return
+    let right = 0
+    Array.from(canvas.children).forEach((c) => {
+      const n = c as HTMLElement
+      if (n.classList.contains('node')) right = Math.max(right, n.offsetLeft + n.offsetWidth)
+    })
+    if (right) canvas.style.width = Math.max(280, Math.round(right + 24)) + 'px'
+  }
+
+  function alignSelected(value: string): void {
+    if (!options.style || !picked.length) return
+    if (options.beforeChange) options.beforeChange()
+    const changed = options.style.setBlockAlign(picked, value)
+    changed.forEach((el) => {
+      if (el.matches('.canvas.al-left, .canvas.al-center, .canvas.al-right')) {
+        fitCanvas(el as HTMLElement)
+      }
+    })
+    drawPicked()
+    hideGrip()
+    if (changed.length) options.onChange()
+  }
+
+  function borderSelected(token: string): void {
+    if (!options.style || !picked.length) return
+    if (options.beforeChange) options.beforeChange()
+    const changed = options.style.setBorder(picked, token)
+    drawPicked()
+    if (changed.length) options.onChange()
+  }
+
   function onPointerDown(e: PointerEvent): void {
     if (!grip || !options.isEnabled()) return
     const target = e.target as Element | null
     // Barre d'actions de la sélection
-    const action = target && target.closest ? target.closest('.nf-bd-bar button') : null
+    const action = target && target.closest ? target.closest('.nf-bd-bar [data-act]') : null
     if (action) {
+      const act = action.getAttribute('data-act')
       e.preventDefault()
       e.stopPropagation()
-      if (action.getAttribute('data-act') === 'delete') deletePicked()
-      else duplicatePicked()
+      if (act === 'delete') deletePicked()
+      else if (act === 'border') {
+        borderOpen = !borderOpen
+        drawPicked()
+      } else duplicatePicked()
       return
     }
     if (sizeGrip && e.target === sizeGrip && hovered && hovered.isConnected) {
@@ -1029,6 +1108,8 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     select: (blocks: Element[]) => setPicked(blocks.slice()),
     selected: () => picked.slice(),
     deleteSelected: deletePicked,
-    duplicateSelected: duplicatePicked
+    duplicateSelected: duplicatePicked,
+    alignSelected,
+    borderSelected
   }
 }
