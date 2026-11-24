@@ -16,6 +16,7 @@
  */
 
 import type { NoteStyle } from './noteStyle'
+import type { Snapping } from './snapping'
 
 export interface BlockDragOptions {
   onChange: () => void
@@ -24,6 +25,8 @@ export interface BlockDragOptions {
   isEnabled: () => boolean
   /** Alignement et bordures des blocs sélectionnés ; absent : leurs boutons ne sont pas affichés. */
   style?: NoteStyle
+  /** Tailles qui s'accordent aux voisins ; absent : largeur libre, pas d'« Égaliser ». */
+  snapping?: Snapping
 }
 
 export interface BlockDrag {
@@ -46,6 +49,10 @@ export interface BlockDrag {
   /** Place les blocs sélectionnés dans leur conteneur ('left', 'center', 'right', '' = pleine largeur). */
   alignSelected(value: string): void
   borderSelected(token: string): void
+  /** Donne aux blocs sélectionnés la taille du premier (cartes d'une rangée : la plus grande). */
+  equalizeSelected(): void
+  /** Largeur d'un bloc ou d'une image, en % de son conteneur ; 100 ou plus : pleine largeur. */
+  setWidth(el: Element, percent: number): void
 }
 
 export function installBlockDrag(doc: Document, options: BlockDragOptions): BlockDrag {
@@ -212,6 +219,11 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
   let sizeGrip: HTMLElement | null = null
   let sizing: null | {
     el: HTMLElement
+    // 'card' : largeur et hauteur d'une carte en rangée ; 'width' : largeur d'un bloc ou d'une image
+    kind: 'card' | 'width'
+    // Sens du geste : 1 bord droit, -1 bord gauche (bloc placé à la fin), 2 bloc centré
+    factor: number
+    parent: number
     startX: number
     startY: number
     w: number
@@ -220,6 +232,14 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     moved: boolean
   } = null
   let hoveredGroup: Element | null = null
+  // Poignée de largeur d'un bloc (milieu de son bord) ou d'une image, et étiquette de la taille
+  let widthGrip: HTMLElement | null = null
+  let widthFor: HTMLElement | null = null
+  let sizeLabel: HTMLElement | null = null
+  let sizeGuide: HTMLElement | null = null
+  const RESIZABLE =
+    'table, pre, blockquote, figure, details, .step, .note, .result, .quiz-item, .figure'
+  const SNAP = 6
 
   interface DragState {
     block: Element
@@ -267,6 +287,16 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       'transition:opacity .12s ease, transform .12s ease;}',
       '.nf-bd-size.nf-on{opacity:1;pointer-events:auto;}',
       '.nf-bd-size:hover{transform:scale(1.2);}',
+      '.nf-bd-width{position:absolute;z-index:6;width:8px;height:34px;margin:-17px 0 0 -4px;border-radius:5px;',
+      'box-sizing:border-box;background:#38bdf8;border:2px solid #1e1e1e;cursor:ew-resize;opacity:0;pointer-events:none;',
+      'transition:opacity .12s ease;}',
+      '.nf-bd-width.nf-on{opacity:.75;pointer-events:auto;}',
+      '.nf-bd-width.nf-on:hover{opacity:1;}',
+      '.nf-bd-width::before{content:"";position:absolute;inset:-6px -5px;}',
+      '.nf-bd-label{position:absolute;z-index:7;padding:2px 7px;border-radius:6px;background:#202024;color:#e4e4e7;',
+      'border:1px solid rgba(255,255,255,.14);font:11px/16px "Segoe UI",sans-serif;pointer-events:none;white-space:nowrap;}',
+      '.nf-bd-label.nf-hit{border-color:#f472b6;color:#f9a8d4;}',
+      '.nf-bd-guide{position:absolute;z-index:6;width:0;border-left:1.5px dashed #f472b6;pointer-events:none;}',
       '.nf-bd-line{position:absolute;z-index:6;height:3px;margin-top:-1.5px;border-radius:2px;',
       'background:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,0.18),0 0 12px rgba(56,189,248,0.5);',
       'pointer-events:none;opacity:0;',
@@ -323,6 +353,8 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       grip.textContent = '⠿'
       sizeGrip = helperDiv('nf-bd-size')
       sizeGrip.title = 'Taille de la carte (largeur et hauteur)'
+      widthGrip = helperDiv('nf-bd-width')
+      widthGrip.title = 'Largeur (Alt : sans accroche ; double-clic : pleine largeur)'
       grip2 = helperDiv('nf-bd-grip nf-bd-group')
       grip2.title = 'Glisser pour déplacer tout le groupe'
       grip2.textContent = '⠿'
@@ -337,6 +369,7 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       root.appendChild(grip)
       root.appendChild(grip2!)
       root.appendChild(sizeGrip!)
+      root.appendChild(widthGrip!)
       root.appendChild(line!)
       root.appendChild(source!)
     }
@@ -357,9 +390,201 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     g.classList.add('nf-on')
   }
 
+  /** Bloc ou image dont on règle la largeur : pas une carte de grille, une case ou un bloc d'un canvas. */
+  function canResize(el: Element): boolean {
+    if (!options.snapping || isHelper(el) || el.closest('.canvas, svg')) return false
+    if (el.nodeName === 'IMG') return !el.closest('a.nf-credit')
+    return (
+      el.matches(RESIZABLE) &&
+      !isItem(el) &&
+      !(el.parentElement && el.parentElement.closest('table, pre'))
+    )
+  }
+
+  /** Conteneur qui donne la largeur de référence (100 %). */
+  function frameOf(el: Element): HTMLElement | null {
+    let p = el.parentElement
+    if (el.nodeName === 'IMG') {
+      while (
+        p &&
+        p !== doc.body &&
+        view &&
+        view.getComputedStyle(p).display.indexOf('inline') === 0
+      ) {
+        p = p.parentElement
+      }
+    }
+    return p
+  }
+
+  /** Largeur intérieure du conteneur, en pixels CSS. */
+  function innerWidth(frame: HTMLElement): number {
+    const s = view ? view.getComputedStyle(frame) : null
+    const pad = s ? (parseFloat(s.paddingLeft) || 0) + (parseFloat(s.paddingRight) || 0) : 0
+    return Math.max(0, frame.clientWidth - pad)
+  }
+
+  function showWidthGrip(el: Element | null): void {
+    if (!widthGrip) return
+    if (!el || !canResize(el)) {
+      widthGrip.classList.remove('nf-on')
+      widthFor = null
+      return
+    }
+    widthFor = el as HTMLElement
+    const r = pageRect(el)
+    // Bloc placé à la fin : c'est son bord gauche qui bouge
+    widthGrip.style.left = (el.classList.contains('al-right') ? r.left : r.left + r.width) + 'px'
+    widthGrip.style.top = r.top + r.height / 2 + 'px'
+    widthGrip.classList.add('nf-on')
+  }
+
+  function setWidth(el: Element, percent: number): void {
+    const h = el as HTMLElement
+    if (percent >= 99) {
+      h.style.removeProperty('width')
+      if (h.nodeName === 'IMG') h.style.removeProperty('height')
+      if (h.getAttribute('style') === '') h.removeAttribute('style')
+      return
+    }
+    // Tiers et sixièmes : deux décimales, sinon un nombre rond
+    const rounded = Math.round(percent)
+    const exact = Math.abs(percent - rounded) < 0.02 ? rounded : Math.round(percent * 100) / 100
+    h.style.width = exact + '%'
+    // Une hauteur fixée déformerait l'image
+    if (h.nodeName === 'IMG') h.style.height = 'auto'
+  }
+
+  /** Voisins dont la largeur peut servir de modèle (mêmes conteneur et sorte). */
+  function peersOf(el: HTMLElement): HTMLElement[] {
+    const frame = frameOf(el)
+    if (!frame) return []
+    const list =
+      el.nodeName === 'IMG'
+        ? Array.from((mainContainer() || doc.body).querySelectorAll('img'))
+        : Array.from(frame.children)
+    return (list as HTMLElement[]).filter((c) => c !== el && !isHelper(c) && c.offsetWidth > 0)
+  }
+
+  function showLabel(el: HTMLElement, text: string, hit: boolean, guideAt: number | null): void {
+    const root = doc.documentElement
+    if (!sizeLabel) sizeLabel = helperDiv('nf-bd-label')
+    if (!sizeGuide) sizeGuide = helperDiv('nf-bd-guide')
+    const r = pageRect(el)
+    sizeLabel.textContent = text
+    sizeLabel.classList.toggle('nf-hit', hit)
+    sizeLabel.style.left = r.left + r.width / 2 - 24 + 'px'
+    sizeLabel.style.top = r.top + r.height + 6 + 'px'
+    if (sizeLabel.parentNode !== root) root.appendChild(sizeLabel)
+    if (guideAt === null) {
+      sizeGuide.remove()
+      return
+    }
+    sizeGuide.style.left = guideAt + 'px'
+    sizeGuide.style.top = r.top - 60 + 'px'
+    sizeGuide.style.height = r.height + 120 + 'px'
+    if (sizeGuide.parentNode !== root) root.appendChild(sizeGuide)
+  }
+
+  function hideLabel(): void {
+    if (sizeLabel) sizeLabel.remove()
+    if (sizeGuide) sizeGuide.remove()
+  }
+
+  /** Geste de largeur : % du conteneur, accroché aux fractions simples et aux voisins. */
+  function resizeWidth(dx: number, free: boolean): void {
+    const s = sizing!
+    let px = Math.max(60, Math.min(s.parent, s.w + dx * s.factor))
+    let hit = false
+    let peer = false
+    if (options.snapping && !free) {
+      const peers = peersOf(s.el).map((p) => p.offsetWidth)
+      const fractions = [25, 100 / 3, 50, 200 / 3, 75, 100].map((f) => (f * s.parent) / 100)
+      const found = options.snapping.length(px, peers.concat(fractions), SNAP / s.zoom)
+      hit = found.hit
+      peer = peers.indexOf(found.value) !== -1
+      px = found.value
+    }
+    // Sans accroche : un nombre rond ; accroché : la valeur exacte (un tiers, la largeur d'un voisin)
+    const raw = (px / s.parent) * 100
+    const percent = hit ? raw : Math.round(raw)
+    setWidth(s.el, percent)
+    const r = pageRect(s.el)
+    const edge = s.factor < 0 ? r.left : r.left + r.width
+    showLabel(
+      s.el,
+      percent >= 99 ? 'Pleine largeur' : Math.round(percent) + ' %',
+      hit,
+      peer ? edge : null
+    )
+    showWidthGrip(s.el)
+  }
+
+  /** Carte d'une rangée : accrochée aux tailles des autres cartes, ou à la place qui reste. */
+  function cardSize(
+    s: { el: HTMLElement; zoom: number },
+    w: number,
+    h: number
+  ): {
+    w: number
+    h: number
+    hit: boolean
+  } {
+    if (!options.snapping || !s.el.parentElement) return { w, h, hit: false }
+    const row = s.el.parentElement
+    const cards = Array.from(row.children).filter(
+      (c) => c !== s.el && !isHelper(c)
+    ) as HTMLElement[]
+    const line = cards.filter((c) => Math.abs(c.offsetTop - s.el.offsetTop) < 4)
+    const gap = view ? parseFloat(view.getComputedStyle(row).columnGap) || 0 : 0
+    const rest = innerWidth(row) - line.reduce((sum, c) => sum + c.offsetWidth + gap, 0)
+    const widths = cards.map((c) => c.offsetWidth).concat(rest > 140 ? [rest] : [])
+    const fw = options.snapping.length(w, widths, SNAP / s.zoom)
+    const fh = options.snapping.length(
+      h,
+      cards.map((c) => c.offsetHeight),
+      SNAP / s.zoom
+    )
+    return { w: fw.value, h: fh.value, hit: fw.hit || fh.hit }
+  }
+
+  function equalizeSelected(): void {
+    const list = inDocOrder(picked.filter((b) => b.isConnected)) as HTMLElement[]
+    if (list.length < 2) return
+    if (options.beforeChange) options.beforeChange()
+    const cards = list.filter((b) => b.matches('.nodes > .node'))
+    if (cards.length > 1) {
+      const w = Math.max.apply(
+        null,
+        cards.map((c) => c.offsetWidth)
+      )
+      const h = Math.max.apply(
+        null,
+        cards.map((c) => c.offsetHeight)
+      )
+      cards.forEach((c) => {
+        c.style.flex = '0 0 auto'
+        c.style.width = Math.round(w) + 'px'
+        c.style.minHeight = Math.round(h) + 'px'
+      })
+    }
+    const blocks = list.filter((b) => canResize(b))
+    if (blocks.length > 1) {
+      const first = blocks[0]
+      const frame = frameOf(first)
+      const total = frame ? innerWidth(frame) : 0
+      const percent = total ? (first.offsetWidth / total) * 100 : 100
+      blocks.forEach((b) => setWidth(b, percent))
+    }
+    drawPicked()
+    hideGrip()
+    options.onChange()
+  }
+
   function showGrip(block: Element): void {
     ensureUi()
     hovered = block
+    showWidthGrip(block)
     const item = isItem(block)
     // Carte d'une grille : sa poignée dans son coin, atteignable sans quitter la carte (à gauche, on
     // survolerait la carte voisine ou le fond de la grille)
@@ -386,6 +611,7 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     if (grip) grip.classList.remove('nf-on')
     if (grip2) grip2.classList.remove('nf-on')
     if (sizeGrip) sizeGrip.classList.remove('nf-on')
+    showWidthGrip(null)
   }
 
   // Pendant le glisser : rien n'est posé sur la note elle-même (une sauvegarde à ce moment
@@ -687,11 +913,20 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       const dx = (e.clientX - s.startX) / s.zoom
       const dy = (e.clientY - s.startY) / s.zoom
       if (Math.abs(dx) + Math.abs(dy) > 2) s.moved = true
+      if (!s.moved) return
+      if (s.kind === 'width') {
+        resizeWidth(dx, e.altKey)
+        return
+      }
       // Taille propre à la carte : la rangée (flex) la respecte
       s.el.style.flex = '0 0 auto'
-      s.el.style.width = Math.max(140, Math.round(s.w + dx)) + 'px'
-      s.el.style.minHeight = Math.max(60, Math.round(s.h + dy)) + 'px'
+      const size = e.altKey
+        ? { w: s.w + dx, h: s.h + dy, hit: false }
+        : cardSize(s, s.w + dx, s.h + dy)
+      s.el.style.width = Math.max(140, Math.round(size.w)) + 'px'
+      s.el.style.minHeight = Math.max(60, Math.round(size.h)) + 'px'
       showGrip(s.el)
+      showLabel(s.el, Math.round(size.w) + ' × ' + Math.round(size.h), size.hit, null)
       return
     }
     if (drag) {
@@ -712,9 +947,19 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     if (
       (grip && target === grip) ||
       (grip2 && target === grip2) ||
-      (sizeGrip && target === sizeGrip)
+      (sizeGrip && target === sizeGrip) ||
+      (widthGrip && target === widthGrip)
     )
       return
+    // Image : poignée de largeur (elle se déplace avec son paragraphe)
+    if (target.nodeName === 'IMG' && canResize(target)) {
+      ensureUi()
+      if (widthFor !== target) {
+        hideGrip()
+        showWidthGrip(target)
+      }
+      return
+    }
     const block = draggableOf(target)
     if (block) {
       // Fond de la grille entre une carte et les poignées : la carte reste la cible
@@ -726,10 +971,19 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       const r = (hoveredGroup || hovered).getBoundingClientRect()
       const inside =
         e.clientX >= r.left - 34 &&
-        e.clientX <= r.right &&
+        e.clientX <= r.right + 12 &&
         e.clientY >= r.top &&
         e.clientY <= r.bottom
       if (!inside || !hovered.isConnected) hideGrip()
+    } else if (widthFor) {
+      const r = widthFor.getBoundingClientRect()
+      const near =
+        widthFor.isConnected &&
+        e.clientX >= r.left - 12 &&
+        e.clientX <= r.right + 12 &&
+        e.clientY >= r.top &&
+        e.clientY <= r.bottom
+      if (!near) showWidthGrip(null)
     }
   }
 
@@ -777,6 +1031,9 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       bar.appendChild(style.alignRow('block', () => style.blockAlignOf(picked), alignSelected))
     }
     const actions: Array<[string, string, string]> = [
+      ...(options.snapping && picked.length > 1
+        ? ([['equalize', 'Égaliser', 'même taille']] as Array<[string, string, string]>)
+        : []),
       ['duplicate', 'Dupliquer', 'Ctrl+D'],
       ['delete', 'Supprimer', 'Suppr']
     ]
@@ -900,10 +1157,35 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       e.preventDefault()
       e.stopPropagation()
       if (act === 'delete') deletePicked()
+      else if (act === 'equalize') equalizeSelected()
       else if (act === 'border') {
         borderOpen = !borderOpen
         drawPicked()
       } else duplicatePicked()
+      return
+    }
+    if (widthGrip && e.target === widthGrip && widthFor && widthFor.isConnected) {
+      e.preventDefault()
+      e.stopPropagation()
+      const el = widthFor
+      const frame = frameOf(el)
+      const total = frame ? innerWidth(frame) : 0
+      if (!frame || total <= 0) return
+      const r = el.getBoundingClientRect()
+      if (options.beforeChange) options.beforeChange()
+      sizing = {
+        el,
+        kind: 'width',
+        factor: el.classList.contains('al-center') ? 2 : el.classList.contains('al-right') ? -1 : 1,
+        parent: total,
+        startX: e.clientX,
+        startY: e.clientY,
+        w: el.offsetWidth,
+        h: el.offsetHeight,
+        zoom: el.offsetWidth > 0 && r.width > 0 ? r.width / el.offsetWidth : 1,
+        moved: false
+      }
+      setLock(true)
       return
     }
     if (sizeGrip && e.target === sizeGrip && hovered && hovered.isConnected) {
@@ -914,6 +1196,9 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       if (options.beforeChange) options.beforeChange()
       sizing = {
         el,
+        kind: 'card',
+        factor: 1,
+        parent: 0,
         startX: e.clientX,
         startY: e.clientY,
         w: el.offsetWidth,
@@ -1035,8 +1320,23 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       const s = sizing
       sizing = null
       setLock(false)
+      hideLabel()
+      if (picked.length) drawPicked()
       if (s.moved) options.onChange()
     }
+    view.addEventListener(
+      'dblclick',
+      (e) => {
+        if (!widthGrip || e.target !== widthGrip || !widthFor || !options.isEnabled()) return
+        e.preventDefault()
+        e.stopPropagation()
+        if (options.beforeChange) options.beforeChange()
+        setWidth(widthFor, 100)
+        showWidthGrip(widthFor)
+        options.onChange()
+      },
+      true
+    )
     view.addEventListener(
       'pointerup',
       () => {
@@ -1110,6 +1410,8 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     deleteSelected: deletePicked,
     duplicateSelected: duplicatePicked,
     alignSelected,
-    borderSelected
+    borderSelected,
+    equalizeSelected,
+    setWidth
   }
 }

@@ -15,6 +15,8 @@
  */
 import type { CanvasBox, CanvasGeometry, CanvasPoint, CanvasSide } from './canvasGeometry'
 
+import type { AlignKind, SnapGuide, Snapping } from './snapping'
+
 export interface CanvasEditorOptions {
   geometry: CanvasGeometry
   onChange: () => void
@@ -23,9 +25,18 @@ export interface CanvasEditorOptions {
   isEnabled: () => boolean
   /** Position et taille d'une carte dans son canvas (offsetLeft… par défaut ; remplaçable en test). */
   measure?: (node: Element) => CanvasBox
+  /** Accroche aux voisins et rangement ; absent : déplacement libre, pas de rangement. */
+  snapping?: Snapping
 }
 
+export type CanvasArrange = AlignKind | 'same-width' | 'same-height' | 'spread-x' | 'spread-y'
+
 export interface CanvasEditor {
+  /** Cartes sélectionnées (Ctrl+clic, clic sur la poignée, cadre tiré dans le vide). */
+  select(nodes: Element[]): void
+  selected(): Element[]
+  /** Aligne, égalise ou répartit les cartes sélectionnées. */
+  arrange(action: CanvasArrange): void
   /** Recalcule les flèches d'un canvas (et retire celles dont une carte a disparu). */
   relayout(canvas: Element): void
   /** Relie deux cartes ; renvoie la flèche (existante si déjà reliées). */
@@ -52,6 +63,9 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
   const HELPER = 'data-injected-preview-helpers'
   // Place gardée au-dessus d'une carte dont part (ou où arrive) une flèche par le haut
   const TOP_ROOM = 28
+  // Distance d'accroche aux voisins, en pixels d'écran (Alt l'ignore)
+  const SNAP = 6
+  const snapping = options.snapping
   const view = doc.defaultView
   const before = (): void => {
     if (options.beforeChange) options.beforeChange()
@@ -319,6 +333,166 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     removeIndented(node)
   }
 
+  // ---------- Sélection de cartes et rangement ----------
+  function boxOf(node: Element): CanvasBox {
+    const b = measure(node)
+    return { x: b.x, y: b.y, w: b.w, h: b.h }
+  }
+
+  function setChosen(nodes: Element[]): void {
+    chosen = nodes.filter((n) => n.isConnected)
+    drawChosen()
+  }
+
+  function toggleChosen(node: Element): void {
+    const same = chosen.filter((n) => n !== node && n.parentElement === node.parentElement)
+    setChosen(chosen.indexOf(node) !== -1 ? same : same.concat([node]))
+  }
+
+  function drawChosen(): void {
+    if (chosenUi) chosenUi.remove()
+    chosenUi = null
+    chosen = chosen.filter((n) => n.isConnected)
+    if (frame && hovered) {
+      frame.classList.toggle('nf-grouped', chosen.length > 1 && chosen.indexOf(hovered) !== -1)
+    }
+    if (!chosen.length || !chosen[0].parentElement) return
+    const canvas = chosen[0].parentElement
+    ensureUi(canvas)
+    const layer = doc.createElement('div')
+    const boxes = chosen.map(boxOf)
+    boxes.forEach((b) => {
+      const p = doc.createElement('div')
+      p.className = 'nf-cv-picked'
+      p.style.cssText =
+        'left:' + b.x + 'px;top:' + b.y + 'px;width:' + b.w + 'px;height:' + b.h + 'px'
+      layer.appendChild(p)
+    })
+    chosenUi = layer
+    ui!.appendChild(layer)
+    if (chosen.length < 2 || !snapping) return
+    const bar = doc.createElement('div')
+    bar.className = 'nf-cv-actions'
+    const svg = (d: string): string =>
+      '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="' +
+      d +
+      '"/></svg>'
+    const ACTIONS: Array<[string, string, string] | null> = [
+      ['left', 'Aligner à gauche', 'M2 1.5v13M5 4.5h8M5 11.5h5'],
+      ['center', 'Aligner les milieux', 'M8 1.5v13M3.5 4.5h9M5.5 11.5h5'],
+      ['right', 'Aligner à droite', 'M14 1.5v13M3 4.5h8M6 11.5h5'],
+      null,
+      ['top', 'Aligner en haut', 'M1.5 2h13M4.5 5v8M11.5 5v5'],
+      ['middle', 'Aligner à mi-hauteur', 'M1.5 8h13M4.5 3.5v9M11.5 5.5v5'],
+      ['bottom', 'Aligner en bas', 'M1.5 14h13M4.5 3v8M11.5 6v5'],
+      null,
+      ['same-width', 'Même largeur', 'M2 5h12M2 11h12M2 3.5v3M14 3.5v3M2 9.5v3M14 9.5v3'],
+      ['same-height', 'Même hauteur', 'M5 2v12M11 2v12M3.5 2h3M3.5 14h3M9.5 2h3M9.5 14h3'],
+      null,
+      ['spread-x', 'Répartir en largeur', 'M1.5 2v12M14.5 2v12M6.5 5.5h3v5h-3z'],
+      ['spread-y', 'Répartir en hauteur', 'M2 1.5h12M2 14.5h12M5.5 6.5h5v3h-5z']
+    ]
+    ACTIONS.forEach((a) => {
+      if (!a) {
+        bar.appendChild(doc.createElement('i'))
+        return
+      }
+      const b = doc.createElement('button')
+      b.setAttribute('type', 'button')
+      b.setAttribute('data-arrange', a[0])
+      b.title = a[1]
+      b.setAttribute('aria-label', a[1])
+      if (a[0].indexOf('spread') === 0 && chosen.length < 3) b.className = 'nf-off'
+      b.innerHTML = svg(a[2])
+      bar.appendChild(b)
+    })
+    layer.appendChild(bar)
+    // Au-dessus des cartes, sinon dessous
+    const x = Math.min.apply(
+      null,
+      boxes.map((b) => b.x)
+    )
+    const y = Math.min.apply(
+      null,
+      boxes.map((b) => b.y)
+    )
+    const bottom = Math.max.apply(
+      null,
+      boxes.map((b) => b.y + b.h)
+    )
+    const w = bar.offsetWidth || 270
+    const right = canvas.scrollLeft + (canvas.clientWidth || x + w + 8)
+    bar.style.left = Math.max(4, Math.min(x, right - w - 4)) + 'px'
+    bar.style.top = Math.round(y >= 44 ? y - 42 : bottom + 10) + 'px'
+  }
+
+  function applyBoxes(canvas: Element, nodes: Element[], boxes: CanvasBox[]): boolean {
+    let changed = false
+    nodes.forEach((n, i) => {
+      const el = n as HTMLElement
+      const old = boxOf(n)
+      const b = boxes[i]
+      if (Math.round(old.x) !== Math.round(b.x)) {
+        el.style.left = Math.round(b.x) + 'px'
+        changed = true
+      }
+      if (Math.round(old.y) !== Math.round(b.y)) {
+        el.style.top = Math.round(b.y) + 'px'
+        changed = true
+      }
+      if (Math.round(old.w) !== Math.round(b.w)) {
+        el.style.width = Math.round(b.w) + 'px'
+        changed = true
+      }
+      if (Math.round(old.h) !== Math.round(b.h)) {
+        el.style.minHeight = Math.round(b.h) + 'px'
+        changed = true
+      }
+    })
+    if (changed) {
+      growCanvas(canvas)
+      relayout(canvas)
+    }
+    return changed
+  }
+
+  function arrange(action: CanvasArrange): void {
+    chosen = chosen.filter((n) => n.isConnected)
+    if (!snapping || chosen.length < 2) return
+    const canvas = chosen[0].parentElement
+    if (!canvas) return
+    const boxes = chosen.map(boxOf)
+    let next: CanvasBox[]
+    if (action === 'same-width') next = snapping.equalize(boxes, 'w')
+    else if (action === 'same-height') next = snapping.equalize(boxes, 'h')
+    else if (action === 'spread-x') next = snapping.distribute(boxes, 'x')
+    else if (action === 'spread-y') next = snapping.distribute(boxes, 'y')
+    else next = snapping.align(boxes, action)
+    before()
+    const changed = applyBoxes(canvas, chosen, next)
+    drawChosen()
+    if (hovered) placeFrame(hovered)
+    if (changed) options.onChange()
+  }
+
+  /** Repères d'accroche, dans la couche temporaire (jamais enregistrés). */
+  function showGuides(guides: SnapGuide[]): void {
+    if (!temp) return
+    Array.from(temp.querySelectorAll('.nf-cv-guide')).forEach((g) => g.remove())
+    guides.forEach((g) => {
+      const p = doc.createElementNS(SVG_NS, 'path')
+      p.setAttribute('class', 'nf-cv-guide')
+      p.setAttribute(
+        'd',
+        g.axis === 'x'
+          ? 'M ' + g.at + ' ' + (g.from - 10) + ' V ' + (g.to + 10)
+          : 'M ' + (g.from - 10) + ' ' + g.at + ' H ' + (g.to + 10)
+      )
+      temp!.appendChild(p)
+    })
+  }
+
   // ---------- Interface (jamais enregistrée) ----------
   let ui: HTMLElement | null = null
   let frame: HTMLElement | null = null
@@ -326,10 +500,13 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
   let hovered: Element | null = null
   let selectedLink: Element | null = null
   let drag: null | {
-    kind: 'link' | 'move' | 'resize' | 'canvas'
+    kind: 'link' | 'move' | 'resize' | 'canvas' | 'marquee'
     canvas: Element
     node: Element
     side?: CanvasSide
+    // Cartes déplacées ensemble et leur place de départ
+    group: Array<{ node: Element; box: CanvasBox }>
+    additive: boolean
     startX: number
     startY: number
     // Zoom de l'aperçu au début du geste (pixels d'écran par pixel CSS)
@@ -337,6 +514,9 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     box: CanvasBox
     moved: boolean
   } = null
+  // Cartes sélectionnées d'un même canvas, et leur barre d'actions
+  let chosen: Element[] = []
+  let chosenUi: HTMLElement | null = null
 
   function ensureStyle(): void {
     if (!doc.head || doc.getElementById('nf-canvas-style')) return
@@ -350,6 +530,17 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       '.nf-cv-drag-head{fill:#38bdf8;}',
       '.nf-cv-sel{fill:none;stroke:#38bdf8;stroke-width:6;stroke-opacity:0.45;stroke-linecap:round;}',
       '.nf-cv-target{fill:rgba(56,189,248,0.06);stroke:#38bdf8;stroke-width:1.5;rx:12;}',
+      '.nf-cv-guide{stroke:#f472b6;stroke-width:1.2;stroke-dasharray:4 4;fill:none;}',
+      '.nf-cv-marquee{fill:rgba(56,189,248,0.08);stroke:#38bdf8;stroke-width:1;stroke-dasharray:4 3;}',
+      '.nf-cv-picked{position:absolute;border-radius:12px;outline:2px solid #38bdf8;outline-offset:2px;}',
+      '.nf-cv-actions{position:absolute;display:flex;gap:1px;padding:3px;border-radius:8px;pointer-events:auto;',
+      'background:#202024;border:1px solid rgba(255,255,255,0.14);box-shadow:0 8px 22px rgba(0,0,0,0.45);z-index:4;}',
+      '.nf-cv-actions button{all:unset;display:grid;place-items:center;width:24px;height:24px;border-radius:5px;',
+      'color:#d4d4d8;cursor:pointer;}',
+      '.nf-cv-actions button:hover{background:rgba(56,189,248,0.18);color:#fff;}',
+      '.nf-cv-actions button.nf-off{opacity:.35;pointer-events:none;}',
+      '.nf-cv-actions i{width:1px;margin:4px 3px;background:rgba(255,255,255,.16);}',
+      '.nf-cv-frame.nf-grouped .nf-cv-bar{display:none;}',
       '.nf-cv-frame{position:absolute;display:none;}',
       '.nf-cv-handle{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;',
       'background:#1e1e1e;border:2px solid #38bdf8;pointer-events:auto;cursor:crosshair;box-sizing:border-box;z-index:3;',
@@ -474,6 +665,10 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     }
     if (ui.parentNode !== canvas) {
       clearTemp()
+      // Sélection d'un autre canvas : oubliée
+      if (chosen.length && chosen[0].parentElement !== canvas) chosen = []
+      if (chosenUi) chosenUi.remove()
+      chosenUi = null
       canvas.appendChild(ui)
     }
   }
@@ -548,6 +743,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     ensureUi(canvas)
     if (hovered !== node) togglePalette(false)
     hovered = node
+    if (frame)
+      frame.classList.toggle('nf-grouped', chosen.length > 1 && chosen.indexOf(node) !== -1)
     placeFrame(node)
   }
 
@@ -728,6 +925,13 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       options.onChange()
       return
     }
+    const arranging = inUi ? target.closest('[data-arrange]') : null
+    if (arranging) {
+      e.preventDefault()
+      e.stopPropagation()
+      arrange(arranging.getAttribute('data-arrange') as CanvasArrange)
+      return
+    }
     if (inUi && hovered) {
       const canvas = hovered.parentElement!
       const handle = target.closest('.nf-cv-handle')
@@ -783,6 +987,14 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       return
     }
     togglePalette(false)
+    // Ctrl+clic sur une carte : l'ajoute à la sélection (ou l'en retire)
+    const card = target.closest('.canvas > .node')
+    if (card && e.button === 0 && (e.ctrlKey || e.metaKey) && !target.closest('a')) {
+      e.preventDefault()
+      e.stopPropagation()
+      toggleChosen(card)
+      return
+    }
     // Clic sur le bord d'une carte (bande de 8 px) : déplacement
     if (target.matches('.canvas > .node') && e.button === 0 && onEdge(target, e)) {
       e.preventDefault()
@@ -793,6 +1005,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     }
     // Clic dans le vide d'un canvas : sélection de la flèche la plus proche
     const canvas = canvasOfEvent(target)
+    // Clic dans un texte ou dans le vide : la sélection de cartes disparaît (Retour arrière est au texte)
+    if (chosen.length && !e.shiftKey) setChosen([])
     if (canvas && !target.closest('.node')) {
       const p = local(canvas, e)
       let best: Element | null = null
@@ -811,22 +1025,34 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
         selectLink(best)
         return
       }
+      if (selectedLink) selectLink(null)
+      // Sinon : cadre de sélection tiré dans le vide
+      if (snapping && e.button === 0) {
+        ensureUi(canvas)
+        startDrag('marquee', canvas, canvas, e)
+      }
+      return
     }
     if (selectedLink) selectLink(null)
   }
 
   function startDrag(
-    kind: 'link' | 'move' | 'resize' | 'canvas',
+    kind: 'link' | 'move' | 'resize' | 'canvas' | 'marquee',
     canvas: Element,
     node: Element,
     e: PointerEvent,
     side?: CanvasSide
   ): void {
+    // Carte d'une sélection : toute la sélection se déplace avec elle
+    const together =
+      kind === 'move' && chosen.length > 1 && chosen.indexOf(node) !== -1 ? chosen : [node]
     drag = {
       kind,
       canvas,
       node,
       side,
+      group: kind === 'move' ? together.map((n) => ({ node: n, box: boxOf(n) })) : [],
+      additive: e.ctrlKey || e.metaKey || e.shiftKey,
       startX: e.clientX,
       startY: e.clientY,
       zoom: zoomOf(canvas),
@@ -838,7 +1064,9 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
               w: (canvas as HTMLElement).offsetWidth,
               h: (canvas as HTMLElement).offsetHeight
             }
-          : measure(node),
+          : kind === 'marquee'
+            ? { ...local(canvas, e), w: 0, h: 0 }
+            : measure(node),
       moved: false
     }
     setDragging(true)
@@ -852,20 +1080,39 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       const dy = (e.clientY - d.startY) / d.zoom
       if (Math.abs(dx) + Math.abs(dy) > 2) d.moved = true
       const el = d.node as HTMLElement
-      if (d.kind === 'move') {
-        el.style.left = Math.max(0, Math.round(d.box.x + dx)) + 'px'
-        const minTop = hasTopLink(d.canvas, d.node) ? Math.min(TOP_ROOM, d.box.y) : 0
-        el.style.top = Math.max(minTop, Math.round(d.box.y + dy)) + 'px'
-        growCanvas(d.canvas)
-        relayout(d.canvas)
+      if (d.kind === 'marquee') {
+        const p = local(d.canvas, e)
+        drawMarquee({
+          x: Math.min(p.x, d.box.x),
+          y: Math.min(p.y, d.box.y),
+          w: Math.abs(p.x - d.box.x),
+          h: Math.abs(p.y - d.box.y)
+        })
+      } else if (d.kind === 'move') {
+        if (!d.moved) return
+        moveGroup(d.canvas, d.group, dx, dy, SNAP / d.zoom, e.altKey)
         placeFrame(d.node)
+        if (chosen.length) drawChosen()
       } else if (d.kind === 'resize') {
         // Largeur libre ; hauteur minimale (le contenu peut toujours l'agrandir)
-        el.style.width = Math.max(140, Math.round(d.box.w + dx)) + 'px'
-        el.style.minHeight = Math.max(60, Math.round(d.box.h + dy)) + 'px'
+        let size = { w: d.box.w + dx, h: d.box.h + dy }
+        if (snapping && !e.altKey) {
+          const snap = snapping.size(
+            { x: d.box.x, y: d.box.y, w: size.w, h: size.h },
+            nodesOf(d.canvas)
+              .filter((n) => n !== d.node)
+              .map(boxOf),
+            { threshold: SNAP / d.zoom }
+          )
+          size = { w: snap.w, h: snap.h }
+          showGuides(snap.guides)
+        } else showGuides([])
+        el.style.width = Math.max(140, Math.round(size.w)) + 'px'
+        el.style.minHeight = Math.max(60, Math.round(size.h)) + 'px'
         growCanvas(d.canvas)
         relayout(d.canvas)
         placeFrame(d.node)
+        if (chosen.length) drawChosen()
       } else if (d.kind === 'canvas') {
         // Canvas : jamais plus petit que ses cartes ; pleine largeur dès qu'il atteint son conteneur
         const c = d.canvas as HTMLElement
@@ -932,11 +1179,108 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     }
   }
 
+  /** Déplace des cartes ensemble : accroche du groupe aux autres cartes, sans sortir du canvas. */
+  function moveGroup(
+    canvas: Element,
+    group: Array<{ node: Element; box: CanvasBox }>,
+    dx: number,
+    dy: number,
+    threshold: number,
+    free: boolean
+  ): void {
+    const xs = group.map((g) => g.box.x)
+    const ys = group.map((g) => g.box.y)
+    const left = Math.min.apply(null, xs)
+    const top = Math.min.apply(null, ys)
+    const right = Math.max.apply(
+      null,
+      group.map((g) => g.box.x + g.box.w)
+    )
+    const bottom = Math.max.apply(
+      null,
+      group.map((g) => g.box.y + g.box.h)
+    )
+    let x = left + dx
+    let y = top + dy
+    let guides: SnapGuide[] = []
+    if (snapping && !free) {
+      const others = nodesOf(canvas)
+        .filter((n) => !group.some((g) => g.node === n))
+        .map(boxOf)
+      const snap = snapping.move({ x, y, w: right - left, h: bottom - top }, others, {
+        threshold,
+        center: canvas.clientWidth ? canvas.clientWidth / 2 : undefined
+      })
+      x = snap.x
+      y = snap.y
+      guides = snap.guides
+    }
+    // Place gardée pour les flèches du haut
+    let minTop = 0
+    group.forEach((g) => {
+      if (hasTopLink(canvas, g.node)) {
+        minTop = Math.max(minTop, Math.min(TOP_ROOM, g.box.y) - (g.box.y - top))
+      }
+    })
+    const inside = { x: Math.max(0, x), y: Math.max(minTop, y) }
+    if (inside.x !== x) guides = guides.filter((g) => g.axis !== 'x')
+    if (inside.y !== y) guides = guides.filter((g) => g.axis !== 'y')
+    group.forEach((g) => {
+      const el = g.node as HTMLElement
+      el.style.left = Math.round(g.box.x + inside.x - left) + 'px'
+      el.style.top = Math.round(g.box.y + inside.y - top) + 'px'
+    })
+    showGuides(guides)
+    growCanvas(canvas)
+    relayout(canvas)
+  }
+
+  function drawMarquee(box: CanvasBox): void {
+    if (!temp) return
+    let r = temp.querySelector('.nf-cv-marquee')
+    if (!r) {
+      r = doc.createElementNS(SVG_NS, 'rect')
+      r.setAttribute('class', 'nf-cv-marquee')
+      temp.appendChild(r)
+    }
+    r.setAttribute('x', String(box.x))
+    r.setAttribute('y', String(box.y))
+    r.setAttribute('width', String(box.w))
+    r.setAttribute('height', String(box.h))
+  }
+
   function onPointerUp(e: PointerEvent): void {
     if (!drag) return
     const d = drag
     drag = null
     setDragging(false)
+    showGuides([])
+    if (d.kind === 'marquee') {
+      clearTemp(true)
+      if (!d.moved) return
+      const p = local(d.canvas, e)
+      const area = {
+        x: Math.min(p.x, d.box.x),
+        y: Math.min(p.y, d.box.y),
+        w: Math.abs(p.x - d.box.x),
+        h: Math.abs(p.y - d.box.y)
+      }
+      const inside = nodesOf(d.canvas).filter((n) => {
+        const b = measure(n)
+        return (
+          b.x < area.x + area.w && b.x + b.w > area.x && b.y < area.y + area.h && b.y + b.h > area.y
+        )
+      })
+      const kept = d.additive ? chosen.filter((n) => inside.indexOf(n) === -1) : []
+      setChosen(kept.concat(inside))
+      return
+    }
+    // Simple clic sur la poignée ou le bord : sélection de la carte
+    if (d.kind === 'move' && !d.moved) {
+      if (d.additive) toggleChosen(d.node)
+      else setChosen(chosen.length === 1 && chosen[0] === d.node ? [] : [d.node])
+      return
+    }
     if (d.kind === 'link' && d.side) {
       clearTemp(true)
       const p = local(d.canvas, e)
@@ -952,7 +1296,59 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     if (d.moved) options.onChange()
   }
 
+  /** Touches sur les cartes sélectionnées ; true si gérée. */
+  function onChosenKey(e: KeyboardEvent): boolean {
+    chosen = chosen.filter((n) => n.isConnected)
+    if (!chosen.length || drag) return false
+    const canvas = chosen[0].parentElement
+    if (!canvas) return false
+    const step = e.shiftKey ? 10 : 1
+    const ARROWS: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step]
+    }
+    const stop = (): void => {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+    if (ARROWS[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      stop()
+      before()
+      moveGroup(
+        canvas,
+        chosen.map((n) => ({ node: n, box: boxOf(n) })),
+        ARROWS[e.key][0],
+        ARROWS[e.key][1],
+        0,
+        true
+      )
+      drawChosen()
+      if (hovered) placeFrame(hovered)
+      options.onChange()
+      return true
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      stop()
+      before()
+      chosen.slice().forEach(removeNode)
+      setChosen([])
+      options.onChange()
+      return true
+    }
+    if (e.key === 'Escape') {
+      stop()
+      setChosen([])
+      return true
+    }
+    // Une frappe reprend la main normalement
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) setChosen([])
+    return false
+  }
+
   function onKeyDown(e: KeyboardEvent): void {
+    if (onChosenKey(e)) return
     if (!selectedLink) return
     if (!selectedLink.isConnected) {
       selectLink(null)
@@ -997,5 +1393,16 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     doc.addEventListener('input', onInput, true)
   }
 
-  return { relayout, connect, removeLink, addNode, removeNode, cycleColor, setColor }
+  return {
+    relayout,
+    connect,
+    removeLink,
+    addNode,
+    removeNode,
+    cycleColor,
+    setColor,
+    select: setChosen,
+    selected: () => chosen.slice(),
+    arrange
+  }
 }
