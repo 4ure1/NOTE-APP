@@ -35,6 +35,26 @@ describe('createCanvasGeometry', () => {
     expect(line).not.toContain('NaN')
   })
 
+  it('limites du canvas : une flèche du haut ou du bas ne sort pas de la zone visible', () => {
+    const bounds = { minX: 4, minY: 4, maxY: 296 }
+    const ys = (line: string): number[] =>
+      line
+        .split(/[^0-9.-]+/)
+        .filter((v) => v !== '')
+        .map(Number)
+        .filter((_, i) => i % 2 === 1)
+    const up = geo.linkPath({ x: 139, y: 28 }, 'top', { x: 435, y: 28 }, 'top', bounds)
+    expect(Math.min(...ys(up.line))).toBeGreaterThanOrEqual(4)
+    const down = geo.linkPath({ x: 139, y: 270 }, 'bottom', { x: 435, y: 270 }, 'bottom', bounds)
+    expect(Math.max(...ys(down.line))).toBeLessThanOrEqual(296)
+    const left = geo.linkPath({ x: 24, y: 60 }, 'left', { x: 24, y: 220 }, 'left', bounds)
+    expect(left.line).toMatch(/^M 24 60 C 4 60 4 220 /)
+    // Loin des bords : tracé inchangé
+    expect(geo.linkPath({ x: 100, y: 150 }, 'right', { x: 300, y: 150 }, 'left', bounds).line).toBe(
+      geo.linkPath({ x: 100, y: 150 }, 'right', { x: 300, y: 150 }, 'left').line
+    )
+  })
+
   it('lecture et écriture des extrémités', () => {
     expect(geo.parseEnd('3:right')).toEqual({ node: '3', side: 'right' })
     expect(geo.parseEnd('a:b:left')).toEqual({ node: 'a:b', side: 'left' })
@@ -105,6 +125,22 @@ describe('installCanvasEditor', () => {
     ;(node('2') as HTMLElement).style.top = '200px'
     editor.relayout(canvas())
     expect(document.querySelector('.link-line')!.getAttribute('d')).toMatch(/ 389 250$/)
+  })
+
+  it('flèche par le haut d’une carte collée au bord : les cartes descendent pour lui faire place', () => {
+    editor.connect(canvas(), node('1'), 'top', node('2'), 'top')
+    expect((node('1') as HTMLElement).style.top).toBe('28px')
+    expect((node('2') as HTMLElement).style.top).toBe('28px')
+    const d = document.querySelector('.link-line')!.getAttribute('d')!
+    expect(d).toMatch(/^M 100 28 C 100 4 500 4 500 17$/)
+    // Une seule fois : la place est déjà là
+    editor.connect(canvas(), node('2'), 'top', node('1'), 'bottom')
+    expect((node('1') as HTMLElement).style.top).toBe('28px')
+  })
+
+  it('flèche par les côtés : les cartes ne bougent pas', () => {
+    editor.connect(canvas(), node('1'), 'right', node('2'), 'left')
+    expect((node('1') as HTMLElement).style.top).toBe('0px')
   })
 
   it('supprimer une carte retire ses flèches', () => {

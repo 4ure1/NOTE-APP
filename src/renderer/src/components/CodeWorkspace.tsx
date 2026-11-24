@@ -24,6 +24,7 @@ import { isCodePointerActive, isUserScrollIntent } from '../utils/scrollIntent'
 import { buildSnippetFragment } from '../utils/snippetFields'
 import { generateDynamicSnippets } from '../utils/dynamicSnippets'
 import { createPreviewEditing } from '../utils/previewEditing'
+import { createAutoPairs } from '../utils/autoPairs'
 import { createCanvasGeometry } from '../utils/canvasGeometry'
 import { installCanvasEditor } from '../utils/canvasEditor'
 import { installBlockDrag } from '../utils/blockDrag'
@@ -473,6 +474,10 @@ export const prepareHtmlPreview = (
         // Saisie (Entrée, sortie des colorations) et canvas : src/shared/previewEditing.ts,
         // canvasGeometry.ts et canvasEditor.ts (fonctions autonomes)
         var createPreviewEditing = ${createPreviewEditing.toString()};
+        // Fermeture auto des parenthèses et guillemets : src/shared/autoPairs.ts (fonction autonome)
+        var createAutoPairs = ${createAutoPairs.toString()};
+        var autoPairs = createAutoPairs();
+        var pendingPair = '';
         var createCanvasGeometry = ${createCanvasGeometry.toString()};
         var installCanvasEditor = ${installCanvasEditor.toString()};
         // Glisser-déposer des tableaux et blocs : src/shared/blockDrag.ts (fonction autonome)
@@ -1876,6 +1881,9 @@ export const prepareHtmlPreview = (
             if (type === 'historyUndo' ? undoHistory.undo() : undoHistory.redo()) emitDocChange();
             return;
           }
+          // Retour arrière entre ( et ) : la fermante part aussi (src/shared/autoPairs.ts)
+          pendingPair = '';
+          if (!snippetSession && type === 'deleteContentBackward') autoPairs.dropClosing(document);
           // Effacer tout le texte d'une couleur (ou d'un code, d'une touche…) la garde vide, halo compris ;
           // un second effacement la retire (src/shared/previewEditing.ts)
           if (!snippetSession && /^delete(Content|Word)(Backward|Forward)$/.test(type)) {
@@ -1891,17 +1899,35 @@ export const prepareHtmlPreview = (
           // élément stylé supprimé) : retirés après coup s'ils sont nouveaux
           styledBeforeEdit = previewEditing.snapshotStyled(document);
           if (type === 'insertText' && e.data && !snippetSession) {
+            // Paires : passer la fermante déjà là, entourer la sélection, sinon fermer après la frappe
+            if (autoPairs.skip(document, e.data)) {
+              e.preventDefault();
+              return;
+            }
+            if (autoPairs.surround(document, e.data)) {
+              e.preventDefault();
+              emitDocChange();
+              return;
+            }
+            var opensPair = autoPairs.opens(document, e.data);
             if (previewEditing.insertTextOutside(document, e.data)) {
               e.preventDefault();
               exitArmedAt = null;
+              if (opensPair) autoPairs.close(document, e.data);
               emitDocChange();
               checkForSnippetTrigger();
+            } else if (opensPair) {
+              pendingPair = e.data;
             }
             return;
           }
         }, true);
 
         document.addEventListener('input', function() {
+          if (pendingPair) {
+            autoPairs.close(document, pendingPair);
+            pendingPair = '';
+          }
           // Fusion de blocs par effacement : Chrome ajoute des <span style="…"> recopiant le style calculé
           if (styledBeforeEdit) {
             previewEditing.unwrapNewStyled(document, styledBeforeEdit);

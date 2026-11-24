@@ -46,11 +46,11 @@ describe('generateDynamicSnippets : noms complets', () => {
   it('/canvas-5 : cartes placées, numérotées, et zone des flèches', () => {
     const frag = fragmentOf('canvas-5')
     const canvas = frag.querySelector('.canvas') as HTMLElement
-    expect(canvas.style.height).toBe('404px')
+    expect(canvas.style.height).toBe('428px')
     expect(canvas.querySelector('svg.canvas-links')).not.toBeNull()
     const nodes = Array.from(canvas.querySelectorAll('.node')) as HTMLElement[]
     expect(nodes.map((n) => n.getAttribute('data-node'))).toEqual(['1', '2', '3', '4', '5'])
-    expect([nodes[3].style.left, nodes[3].style.top]).toEqual(['24px', '214px'])
+    expect([nodes[3].style.left, nodes[3].style.top]).toEqual(['24px', '238px'])
   })
 
   it('/etapes-6 : couleurs qui reprennent au début après la cinquième', () => {

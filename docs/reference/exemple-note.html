@@ -146,6 +146,8 @@ table{
   font-size:0.95em;
 }
 th, td{ border:0; border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:10px 14px; text-align:left; vertical-align:top; }
+/* Hauteur et largeur mini : une case vide garde la taille d'une ligne de texte */
+th, td{ height:46px; min-width:48px; }
 th:last-child, td:last-child{ border-right:0; }
 table > :last-child > tr:last-child > *{ border-bottom:0; }
 /* Coins arrondis aussi pour le fond des cases d'angle */

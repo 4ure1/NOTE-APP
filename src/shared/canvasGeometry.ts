@@ -22,6 +22,13 @@ export interface CanvasEnd {
   side: CanvasSide
 }
 
+/** Zone visible du canvas : une courbe qui en sortirait serait coupée (côtés absents = libres). */
+export interface CanvasBounds {
+  minX?: number
+  minY?: number
+  maxY?: number
+}
+
 export interface CanvasGeometry {
   SIDES: CanvasSide[]
   anchor(box: CanvasBox, side: CanvasSide): CanvasPoint
@@ -32,7 +39,8 @@ export interface CanvasGeometry {
     from: CanvasPoint,
     fromSide: CanvasSide,
     to: CanvasPoint,
-    toSide: CanvasSide | null
+    toSide: CanvasSide | null,
+    bounds?: CanvasBounds
   ): { line: string; head: string }
   parseEnd(value: string | null): CanvasEnd | null
   formatEnd(end: CanvasEnd): string
@@ -80,12 +88,22 @@ export function createCanvasGeometry(): CanvasGeometry {
     from: CanvasPoint,
     fromSide: CanvasSide,
     to: CanvasPoint,
-    toSide: CanvasSide | null
+    toSide: CanvasSide | null,
+    bounds?: CanvasBounds
   ): { line: string; head: string } {
+    // Une courbe de Bézier reste dans l'enveloppe de ses points : borner les points de contrôle suffit
+    const inside = (c: CanvasPoint, end: CanvasPoint): CanvasPoint => {
+      const p = { x: c.x, y: c.y }
+      if (!bounds) return p
+      if (bounds.minX !== undefined) p.x = Math.max(p.x, Math.min(bounds.minX, end.x))
+      if (bounds.minY !== undefined) p.y = Math.max(p.y, Math.min(bounds.minY, end.y))
+      if (bounds.maxY !== undefined) p.y = Math.min(p.y, Math.max(bounds.maxY, end.y))
+      return p
+    }
     const dist = Math.hypot(to.x - from.x, to.y - from.y)
     const pull = Math.max(30, Math.min(170, dist * 0.45))
     const n1 = normal(fromSide)
-    const c1 = { x: from.x + n1.x * pull, y: from.y + n1.y * pull }
+    const c1 = inside({ x: from.x + n1.x * pull, y: from.y + n1.y * pull }, from)
     let n2: CanvasPoint
     if (toSide) {
       n2 = normal(toSide)
@@ -96,7 +114,7 @@ export function createCanvasGeometry(): CanvasGeometry {
       const len = Math.hypot(dx, dy) || 1
       n2 = { x: dx / len, y: dy / len }
     }
-    const c2 = { x: to.x + n2.x * pull, y: to.y + n2.y * pull }
+    const c2 = inside({ x: to.x + n2.x * pull, y: to.y + n2.y * pull }, to)
     // Le trait s'arrête à la base de la pointe
     const base = { x: to.x + n2.x * HEAD, y: to.y + n2.y * HEAD }
     const perp = { x: -n2.y * HEAD * 0.5, y: n2.x * HEAD * 0.5 }

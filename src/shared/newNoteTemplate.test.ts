@@ -17,6 +17,16 @@ describe('buildNewHtmlNote', () => {
     expect(html).toContain('4URE1')
   })
 
+  it('code court : titre, ligne vide, carte ; ni bloc d’aide ni SVG', () => {
+    const html = buildNewHtmlNote('Note', 'Note.html')
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const tags = Array.from(doc.querySelector('.container')!.children).map((c) => c.nodeName)
+    expect(tags).toEqual(['H1', 'P', 'A'])
+    expect(html).not.toContain('<svg')
+    expect(html).not.toContain('class="step"')
+    expect(html.split('\n').every((l) => l.length <= 100)).toBe(true)
+  })
+
   it('échappe le titre et remplace les noms provisoires', () => {
     expect(buildNewHtmlNote('<b>&', 'a.html')).toContain('<h1>&lt;b&gt;&amp;</h1>')
     expect(displayTitle('page')).toBe('Nouvelle note')

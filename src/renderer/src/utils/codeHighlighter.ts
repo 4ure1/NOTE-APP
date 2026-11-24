@@ -4,60 +4,58 @@ import hljs from 'highlight.js'
  * Échappe les caractères HTML spéciaux (&, <, >)
  */
 export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 /**
- * Déséchappe les entités HTML
+ * Déséchappe les entités HTML (une seule passe : `&amp;lt;` reste le texte `&lt;`)
  */
 export function unescapeHtml(html: string): string {
-  return html
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+  const ENTITIES: Record<string, string> = {
+    lt: '<',
+    gt: '>',
+    amp: '&',
+    quot: '"',
+    apos: "'",
+    nbsp: '\u00a0'
+  }
+  return html.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (full, hex, dec, name) => {
+    if (name) return ENTITIES[name] ?? full
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full
+  })
 }
 
+// Classe du thème pour chaque famille de highlight.js (la première qui correspond)
+const THEME_CLASSES: Array<[RegExp, string]> = [
+  [/\bhljs-(comment|doctag)\b/, 'c'],
+  [/\bhljs-title\b.*\bclass_/, 't'],
+  [/\bhljs-title\b.*\bfunction_/, 'f'],
+  [/\bhljs-(keyword|selector-tag|built_in)\b/, 'k'],
+  [/\bhljs-type\b/, 't'],
+  [/\bhljs-function\b/, 'f'],
+  [/\bhljs-(string|regexp)\b/, 's'],
+  [/\bhljs-(number|literal)\b/, 'n']
+]
+
 /**
- * Nettoie et transforme le HTML produit par highlight.js vers les classes du theme.css :
+ * Transforme le HTML produit par highlight.js vers les classes du theme.css :
  * .k = mots-clés (#569cd6)
  * .t = types/classes (#4ec9b0)
  * .f = fonctions (#dcdcaa)
  * .s = chaînes de caractères (#ce9178)
  * .n = nombres (#b5cea8)
  * .c = commentaires (#6a9955)
+ * Les autres <span> sont retirés avec leur balise fermante : HTML propre.
  */
 export function convertHljsToThemeClasses(hljsHtml: string): string {
-  let res = hljsHtml
-    // Commentaires
-    .replace(/<span class="hljs-comment">/g, '<span class="c">')
-    .replace(/<span class="hljs-doctag">/g, '<span class="c">')
-    // Mots-clés & sélecteurs
-    .replace(/<span class="hljs-keyword">/g, '<span class="k">')
-    .replace(/<span class="hljs-selector-tag">/g, '<span class="k">')
-    .replace(/<span class="hljs-built_in">/g, '<span class="k">')
-    // Types & classes
-    .replace(/<span class="hljs-type">/g, '<span class="t">')
-    .replace(/<span class="hljs-title class_">/g, '<span class="t">')
-    .replace(/<span class="hljs-title class_ hljs-title">/g, '<span class="t">')
-    // Fonctions
-    .replace(/<span class="hljs-function">/g, '<span class="f">')
-    .replace(/<span class="hljs-title function_">/g, '<span class="f">')
-    .replace(/<span class="hljs-title function_ hljs-title">/g, '<span class="f">')
-    // Chaînes de caractères
-    .replace(/<span class="hljs-string">/g, '<span class="s">')
-    .replace(/<span class="hljs-regexp">/g, '<span class="s">')
-    // Nombres & littéraux
-    .replace(/<span class="hljs-number">/g, '<span class="n">')
-    .replace(/<span class="hljs-literal">/g, '<span class="n">')
-    // Supprimer les autres spans highlight.js superflus pour garder un HTML ultra-propre
-    .replace(/<span class="hljs-[a-zA-Z0-9_-]+">/g, '<span>')
-
-  return res
+  const kept: boolean[] = []
+  return hljsHtml.replace(/<span class="([^"]*)">|<\/span>/g, (tag, cls?: string) => {
+    if (cls === undefined) return tag === '</span>' && kept.pop() ? '</span>' : ''
+    const found = THEME_CLASSES.find(([re]) => re.test(cls))
+    kept.push(!!found)
+    return found ? `<span class="${found[1]}">` : ''
+  })
 }
 
 /**
@@ -78,37 +76,33 @@ export function highlightCodeText(rawCode: string, lang?: string): string {
   }
 }
 
+function languageOf(attributes: string): string | undefined {
+  const m = /\bclass\s*=\s*["'][^"']*\blang(?:uage)?-([a-zA-Z0-9_+#-]+)/i.exec(attributes)
+  return m ? m[1].toLowerCase() : undefined
+}
+
 /**
- * Parcourt tout un document HTML et convertit chaque bloc <pre> ou <pre><code> non encore coloré
- * en spans k/t/f/s/n/c stylés avec theme.css
+ * Parcourt tout un document HTML et colore chaque bloc <pre> ou <pre><code> en texte simple avec des
+ * spans k/t/f/s/n/c (theme.css). Seul le texte du code est remplacé : attributs, langage et balises du
+ * bloc restent tels quels. Un bloc qui contient déjà une balise (coloration, gras, couleur) n'est pas
+ * touché.
  */
 export function highlightAllCodeBlocksInHtml(html: string): { newHtml: string; count: number } {
   let count = 0
-  const parser = /<pre(?:\s+[^>]*)?>([\s\S]*?)<\/pre>/gi
+  const blocks = /(<pre(\s[^>]*)?>)([\s\S]*?)(<\/pre>)/gi
 
-  const newHtml = html.replace(parser, (fullPre, innerContent) => {
-    // Si le bloc contient déjà des spans de coloration, on évite la double coloration
-    if (innerContent.includes('class="k"') || innerContent.includes('class="s"')) {
-      return fullPre
-    }
-
-    // Détecter si un <code> est présent à l'intérieur
-    const codeMatch = innerContent.match(/<code(?:\s+class="language-([a-zA-Z0-9_-]+)")?>([\s\S]*?)<\/code>/i)
-    let lang: string | undefined
-    let rawCode = ''
-
-    if (codeMatch) {
-      lang = codeMatch[1]
-      rawCode = unescapeHtml(codeMatch[2])
-    } else {
-      rawCode = unescapeHtml(innerContent)
-    }
-
+  const newHtml = html.replace(blocks, (fullPre, open, preAttributes = '', inner, close) => {
+    const code = /^(\s*<code(\s[^>]*)?>)([\s\S]*?)(<\/code>\s*)$/i.exec(inner)
+    const source = (code ? code[3] : inner).replace(/<br\s*\/?>/gi, '\n')
+    if (/<[a-z/!]/i.test(source)) return fullPre
+    const rawCode = unescapeHtml(source)
     if (!rawCode.trim()) return fullPre
 
-    count++
+    const lang = languageOf((code && code[2]) || '') || languageOf(preAttributes)
     const highlighted = highlightCodeText(rawCode, lang)
-    return `<pre><code>${highlighted}</code></pre>`
+    if (!highlighted.includes('<span')) return fullPre
+    count++
+    return open + (code ? code[1] + highlighted + code[4] : highlighted) + close
   })
 
   return { newHtml, count }

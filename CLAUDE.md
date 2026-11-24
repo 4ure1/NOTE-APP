@@ -180,6 +180,8 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   (`src/shared/canvasEditor.ts`, géométrie dans `canvasGeometry.ts`) ajoute dans l'aperçu les points de bord,
   la barre de carte et la sélection de flèche, marqués `data-injected-preview-helpers`. Les flèches ne sont
   recalculées qu'après un geste (relier, déplacer, élargir, saisie dans le canvas), jamais à l'ouverture.
+  Le canvas coupe ce qui dépasse : courbes bornées (`CanvasBounds`), cartes descendues de 28 px au plus quand une
+  flèche part du haut (`makeTopRoom`), barre de carte jamais sur un point de bord (`placeBar`).
   Poignées de taille : coin bas-droit d'une carte (largeur + `min-height`), coin bas-droit du canvas (hauteur, et
   largeur jusqu'à la pleine largeur). Cartes d'une rangée `.nodes` (flex) : poignée de taille dans `blockDrag.ts`.
 - Zoom de l'aperçu = `zoom` CSS sur le `<body>` : tout repère positionné en coordonnées d'écran (poignées, menus,
@@ -202,6 +204,10 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   de texte brut : `pasteText` (un paragraphe par ligne). Conversion des balises tapées et Emmet : seulement dans un bloc sans balise
   (sinon perte de la mise en forme). Surlignage des champs de snippet en `background-image` : Chrome recopiait
   un `background-color` en style inline (fond bleu resté) ; `cleanPreviewDocument` retire ces anciens fonds.
+- Fermeture auto dans l'aperçu : `createAutoPairs` (`src/shared/autoPairs.ts`) : `( [ {` partout, `"` dans le code
+  seulement, jamais `'` (français) ; inactif pendant une session de champs de snippet. Monaco : `monacoConfig.ts`.
+- Ctrl+Maj+H (`utils/codeHighlighter.ts`) ne colore que les blocs en texte simple et ne remplace que leur texte
+  (attributs et langage gardés) ; un bloc qui contient une balise n'est pas touché.
 - Annuler dans l'aperçu (Ctrl+Z, Ctrl+Y, Ctrl+Maj+Z) : `createUndoHistory` (`src/shared/undoHistory.ts`), pas celui
   du navigateur. Toute modification de la note dans l'aperçu doit appeler `recordUndo()` AVANT de toucher au DOM
   (beforeinput, touches Entrée/Retour/Suppr/Tab, insertSnippet, collage, `beforeChange` du canvas et du

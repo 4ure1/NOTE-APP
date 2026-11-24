@@ -50,6 +50,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
   const SVG_NS = 'http://www.w3.org/2000/svg'
   const COLORS = ['', 'red', 'orange', 'yellow', 'green', 'purple', 'teal', 'blue', 'brown']
   const HELPER = 'data-injected-preview-helpers'
+  // Place gardée au-dessus d'une carte dont part (ou où arrive) une flèche par le haut
+  const TOP_ROOM = 28
   const view = doc.defaultView
   const before = (): void => {
     if (options.beforeChange) options.beforeChange()
@@ -156,6 +158,39 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     if (path.getAttribute('d') !== d) path.setAttribute('d', d)
   }
 
+  /** Limites d'une flèche : le canvas coupe ce qui dépasse en haut, en bas et à gauche. */
+  function boundsOf(canvas: Element): { minX: number; minY: number; maxY?: number } {
+    const h = canvas.clientHeight || 0
+    return h ? { minX: 4, minY: 4, maxY: h - 4 } : { minX: 4, minY: 4 }
+  }
+
+  /** Flèche par le haut d'une carte collée au bord : toutes les cartes descendent pour lui faire place. */
+  function makeTopRoom(canvas: Element): void {
+    let top = TOP_ROOM
+    nodesOf(canvas).forEach((n) => {
+      if (hasTopLink(canvas, n)) top = Math.min(top, measure(n).y)
+    })
+    const shift = Math.round(TOP_ROOM - top)
+    if (shift <= 0) return
+    const boxes = nodesOf(canvas).map((n) => ({ n: n as HTMLElement, y: measure(n).y }))
+    boxes.forEach((b) => {
+      b.n.style.top = Math.round(b.y + shift) + 'px'
+    })
+    growCanvas(canvas)
+    relayout(canvas)
+  }
+
+  function hasTopLink(canvas: Element, node: Element): boolean {
+    const id = node.getAttribute('data-node')
+    if (!id) return false
+    return linksOf(canvas).some((l) =>
+      [l.getAttribute('data-from'), l.getAttribute('data-to')].some((v) => {
+        const end = geo.parseEnd(v)
+        return !!end && end.node === id && end.side === 'top'
+      })
+    )
+  }
+
   function layoutLink(canvas: Element, link: Element): boolean {
     const from = geo.parseEnd(link.getAttribute('data-from'))
     const to = geo.parseEnd(link.getAttribute('data-to'))
@@ -166,7 +201,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       geo.anchor(measure(a), from.side),
       from.side,
       geo.anchor(measure(b), to.side),
-      to.side
+      to.side,
+      boundsOf(canvas)
     )
     setPath(link, 'link-line', path.line)
     setPath(link, 'link-head', path.head)
@@ -216,6 +252,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     link.setAttribute('data-to', toValue)
     appendIndented(svg, link)
     layoutLink(canvas, link)
+    if (fromSide === 'top' || toSide === 'top') makeTopRoom(canvas)
     return link
   }
 
@@ -245,7 +282,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
 
   function addNode(canvas: Element, after: Element | null, at?: CanvasPoint): Element {
     const node = doc.createElement('div')
-    const base = after ? measure(after) : { x: 24, y: 24, w: 230, h: 0 }
+    const base = after ? measure(after) : { x: 24, y: 48, w: 230, h: 0 }
     const color = after
       ? COLORS[(COLORS.indexOf(colorOf(after)) + 1) % COLORS.length] || COLORS[1]
       : COLORS[1]
@@ -315,10 +352,11 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       '.nf-cv-target{fill:rgba(56,189,248,0.06);stroke:#38bdf8;stroke-width:1.5;rx:12;}',
       '.nf-cv-frame{position:absolute;display:none;}',
       '.nf-cv-handle{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;',
-      'background:#1e1e1e;border:2px solid #38bdf8;pointer-events:auto;cursor:crosshair;box-sizing:border-box;',
+      'background:#1e1e1e;border:2px solid #38bdf8;pointer-events:auto;cursor:crosshair;box-sizing:border-box;z-index:3;',
       'transition:transform .12s ease, background .12s ease;}',
       '.nf-cv-handle:hover{transform:scale(1.35);background:#38bdf8;}',
-      '.nf-cv-bar{position:absolute;right:10px;top:-14px;display:flex;gap:2px;padding:2px;border-radius:7px;',
+      '.nf-cv-handle::before{content:"";position:absolute;inset:-6px;border-radius:50%;}',
+      '.nf-cv-bar{position:absolute;right:0;top:-38px;display:flex;gap:2px;padding:2px;border-radius:7px;',
       'background:#202024;border:1px solid rgba(255,255,255,0.14);box-shadow:0 4px 14px rgba(0,0,0,0.45);pointer-events:auto;}',
       '.nf-cv-bar button{all:unset;width:22px;height:22px;line-height:22px;text-align:center;border-radius:5px;',
       'font:13px/22px "Segoe UI",sans-serif;color:#d4d4d8;cursor:pointer;}',
@@ -457,8 +495,51 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     Array.from(frame.querySelectorAll('.nf-cv-handle')).forEach((h) => {
       const p = pos[h.getAttribute('data-side') || 'top']
       ;(h as HTMLElement).style.left = p[0]
-      ;(h as HTMLElement).style.top = p[1]
+      // Carte collée au haut du canvas : le point reste entier au lieu d'être coupé par le bord
+      const clipped = h.getAttribute('data-side') === 'top' && b.y < 8
+      ;(h as HTMLElement).style.top = clipped ? Math.round(8 - b.y) + 'px' : p[1]
     })
+    placeBar(b)
+  }
+
+  /**
+   * Barre de la carte : au-dessus, sinon à droite, sinon à gauche, sinon dans le bas de la carte. Jamais
+   * sur un point de bord, ni coupée par le canvas ; sur les côtés, jamais sur une carte voisine.
+   */
+  function placeBar(b: CanvasBox): void {
+    const bar = frame && (frame.querySelector('.nf-cv-bar') as HTMLElement | null)
+    const canvas = ui && ui.parentElement
+    if (!bar || !canvas) return
+    const w = bar.offsetWidth || 100
+    const h = bar.offsetHeight || 28
+    const visibleRight = canvas.scrollLeft + (canvas.clientWidth || Infinity)
+    let left = b.w - w
+    let top = -h - 10
+    const free = (x: number, y: number): boolean =>
+      nodesOf(canvas).every((n) => {
+        if (n === hovered) return true
+        const o = measure(n)
+        return x + w < o.x || x > o.x + o.w || y + h < o.y || y > o.y + o.h
+      })
+    if (b.y + top < 2 || b.x + left < 2) {
+      // Sur les côtés : au-dessus du point du milieu
+      const sideTop = Math.max(2 - b.y, Math.min(0, b.h / 2 - h - 10))
+      if (b.y + top >= 2 && b.x + w <= visibleRight) {
+        left = 0
+      } else if (b.x + b.w + 14 + w <= visibleRight && free(b.x + b.w + 14, b.y + sideTop)) {
+        left = b.w + 14
+        top = sideTop
+      } else if (b.x - 34 - w >= 2 && free(b.x - 34 - w, b.y + sideTop)) {
+        left = -34 - w
+        top = sideTop
+      } else {
+        left = Math.max(2 - b.x, b.w - w - 12)
+        top = b.h - h - 10
+      }
+    }
+    bar.style.left = Math.round(left) + 'px'
+    bar.style.right = 'auto'
+    bar.style.top = Math.round(top) + 'px'
   }
 
   function showUi(node: Element): void {
@@ -773,16 +854,17 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       const el = d.node as HTMLElement
       if (d.kind === 'move') {
         el.style.left = Math.max(0, Math.round(d.box.x + dx)) + 'px'
-        el.style.top = Math.max(0, Math.round(d.box.y + dy)) + 'px'
-        relayout(d.canvas)
+        const minTop = hasTopLink(d.canvas, d.node) ? Math.min(TOP_ROOM, d.box.y) : 0
+        el.style.top = Math.max(minTop, Math.round(d.box.y + dy)) + 'px'
         growCanvas(d.canvas)
+        relayout(d.canvas)
         placeFrame(d.node)
       } else if (d.kind === 'resize') {
         // Largeur libre ; hauteur minimale (le contenu peut toujours l'agrandir)
         el.style.width = Math.max(140, Math.round(d.box.w + dx)) + 'px'
         el.style.minHeight = Math.max(60, Math.round(d.box.h + dy)) + 'px'
-        relayout(d.canvas)
         growCanvas(d.canvas)
+        relayout(d.canvas)
         placeFrame(d.node)
       } else if (d.kind === 'canvas') {
         // Canvas : jamais plus petit que ses cartes ; pleine largeur dès qu'il atteint son conteneur
@@ -807,10 +889,10 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
         if (target) {
           const box = measure(target)
           const side = geo.nearestSide(box, p)
-          path = geo.linkPath(from, d.side, geo.anchor(box, side), side)
+          path = geo.linkPath(from, d.side, geo.anchor(box, side), side, boundsOf(d.canvas))
           showTarget(box)
         } else {
-          path = geo.linkPath(from, d.side, p, null)
+          path = geo.linkPath(from, d.side, p, null, boundsOf(d.canvas))
           showTarget(null)
         }
         svgPath('nf-cv-drag', path.line)
@@ -862,6 +944,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       if (target) {
         before()
         connect(d.canvas, d.node, d.side, target, geo.nearestSide(measure(target), p))
+        if (hovered) placeFrame(hovered)
         options.onChange()
       }
       return
@@ -897,8 +980,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     const el = anchor ? (anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement) : null
     const canvas = el ? el.closest('.canvas') : null
     if (!canvas) return
-    relayout(canvas)
     growCanvas(canvas)
+    relayout(canvas)
     if (hovered && hovered.parentElement === canvas) placeFrame(hovered)
     if (selectedLink) selectLink(selectedLink.isConnected ? selectedLink : null)
   }

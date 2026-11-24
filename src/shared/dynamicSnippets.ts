@@ -132,7 +132,8 @@ export function generateDynamicSnippets(query: string): DynamicSnippet[] {
         // Grille de départ (3 par ligne) ; ensuite les cartes se déplacent et se relient dans l'aperçu
         const COLS = Math.min(count, 3)
         const rows = Math.ceil(count / COLS)
-        const height = 24 + rows * 190
+        // 48 px en haut : place pour la barre de la carte et les flèches qui partent du haut
+        const height = 48 + rows * 190
         let k = 1
         const lines = [
           '<div class="canvas" style="height: ' + height + 'px;">',
@@ -140,7 +141,7 @@ export function generateDynamicSnippets(query: string): DynamicSnippet[] {
         ]
         for (let i = 0; i < count; i++) {
           const left = 24 + (i % COLS) * 290
-          const top = 24 + Math.floor(i / COLS) * 190
+          const top = 48 + Math.floor(i / COLS) * 190
           lines.push(
             '  <div class="node ' +
               NODE_COLORS[i % NODE_COLORS.length] +
