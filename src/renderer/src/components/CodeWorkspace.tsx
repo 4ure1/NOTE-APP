@@ -32,6 +32,9 @@ import { createUndoHistory } from '../utils/undoHistory'
 import { installTableTools } from '../utils/tableTools'
 import { installFormatToolbar } from '../utils/formatToolbar'
 import { createNoteStyle } from '../utils/noteStyle'
+import { createSnapping } from '../utils/snapping'
+import { createCodeColors } from '../utils/codeColors'
+import { CODE_LANGUAGES } from '../utils/codeLanguages'
 import { sanitizePastedHtml } from '../utils/pasteSanitize'
 import { rankSnippets } from '../utils/snippetRanking'
 import { enterJumpsToNextListField } from '../utils/listFieldEnter'
@@ -481,6 +484,9 @@ export const prepareHtmlPreview = (
         var pendingPair = '';
         var createCanvasGeometry = ${createCanvasGeometry.toString()};
         var installCanvasEditor = ${installCanvasEditor.toString()};
+        // Accroche aux voisins, rangement : src/shared/snapping.ts (fonction autonome)
+        var createSnapping = ${createSnapping.toString()};
+        var snapping = createSnapping();
         // Glisser-déposer des tableaux et blocs : src/shared/blockDrag.ts (fonction autonome)
         var installBlockDrag = ${installBlockDrag.toString()};
         // Annuler / rétablir dans l'aperçu : src/shared/undoHistory.ts (fonction autonome)
@@ -492,6 +498,9 @@ export const prepareHtmlPreview = (
         // Alignement et bordures (barre de mise en forme, blocs, clic droit) : src/shared/noteStyle.ts
         var createNoteStyle = ${createNoteStyle.toString()};
         var noteStyle = createNoteStyle(document);
+        // Couleurs du code à la frappe, affichées seulement : src/shared/codeColors.ts (analyse côté app)
+        var createCodeColors = ${createCodeColors.toString()};
+        var codeLanguages = ${JSON.stringify(CODE_LANGUAGES)};
         // Collage riche nettoyé : src/shared/pasteSanitize.ts (fonction autonome)
         var sanitizePastedHtml = ${sanitizePastedHtml.toString()};
         // Défilement voulu par l'utilisateur : source de src/shared/scrollIntent.ts (fonction autonome)
@@ -565,6 +574,7 @@ export const prepareHtmlPreview = (
         // Cartes et flèches des .canvas : écouteurs posés avant ceux de l'aperçu (Suppr sur une flèche)
         installCanvasEditor(document, {
           geometry: createCanvasGeometry(),
+          snapping: snapping,
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
@@ -583,11 +593,22 @@ export const prepareHtmlPreview = (
           isEnabled: function() { return isLiveEditEnabled; }
         });
         installBlockDrag(document, {
+          snapping: snapping,
           style: noteStyle,
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
         });
+
+        var codeColors = createCodeColors(document, {
+          send: function(blocks) { window.parent.postMessage({ type: 'NF_CODE_HIGHLIGHT', blocks: blocks }, '*'); },
+          onChange: emitDocChange,
+          beforeChange: function() { recordUndo('edit'); },
+          isEnabled: function() { return isLiveEditEnabled; },
+          languages: codeLanguages
+        });
+        codeColors.refresh();
+        window.addEventListener('load', function() { codeColors.refresh(); });
 
         // Pas d'envoi au blur : quitter l'aperçu ne doit jamais enregistrer la note.
         // Seules les saisies (input, Entrée, snippets, collage…) appellent emitDocChange.
@@ -855,6 +876,7 @@ export const prepareHtmlPreview = (
           'hl-yellow', 'hl-green', 'hl-blue', 'hl-pink', 'hl-orange', 'ff-serif', 'ff-sans', 'ff-mono',
           'fs-small', 'fs-large', 'fs-xlarge', 'bd'];
         [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72].forEach(function(n) { COLOR_CLASSES.push('fs-' + n); });
+        var CODE_CLASSES = ['k', 't', 'f', 's', 'n', 'c', 'keyword', 'kw'];
         // Éléments en ligne qui portent une couleur ou une mise en forme (/h…, /g…, /couleur, /hblank)
         var INLINE_FORMAT_NAMES = ['SPAN', 'MARK', 'CODE', 'FONT', 'STRONG', 'EM', 'B', 'I', 'U'];
 
@@ -863,11 +885,15 @@ export const prepareHtmlPreview = (
           var el = node.nodeType === 1 ? node : node.parentElement;
           while (el && el !== document.body) {
             if (INLINE_FORMAT_NAMES.indexOf(el.nodeName) !== -1) {
-              if (el.closest && el.closest('pre')) return null;
+              // Bloc de code : seulement les couleurs posées à la main, pas la coloration du code
+              var inPre = !!(el.closest && el.closest('pre'));
+              if (inPre && el.nodeName === 'CODE') return null;
               if (!el.hasAttribute('data-nf-field') && !el.classList.contains('tag')) {
                 for (var i = 0; i < COLOR_CLASSES.length; i++) {
+                  if (inPre && CODE_CLASSES.indexOf(COLOR_CLASSES[i]) !== -1) continue;
                   if (el.classList.contains(COLOR_CLASSES[i])) return el;
                 }
+                if (inPre) { el = el.parentElement; continue; }
                 var styleAttr = el.getAttribute('style') || '';
                 if (styleAttr.indexOf('color') !== -1) return el;
               }
@@ -1422,7 +1448,17 @@ export const prepareHtmlPreview = (
           if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && isLiveEditEnabled && (!snippetMenuEl || snippetMenuEl.style.display === 'none')) {
             var tabSel = window.getSelection();
             var coloredEl = (tabSel && tabSel.rangeCount > 0) ? (activeColoredEl || findColoredAncestor(tabSel.anchorNode)) : null;
-            if (coloredEl) {
+            if (coloredEl && coloredEl.closest('pre')) {
+              // Couleur dans un bloc de code : la frappe suivante en sort, sans ajouter d'espace au code
+              if (!e.shiftKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                previewEditing.armElement(document, coloredEl);
+                var codeRange = window.getSelection().getRangeAt(0);
+                exitArmedAt = { node: codeRange.startContainer, offset: codeRange.startOffset };
+                return;
+              }
+            } else if (coloredEl) {
               e.preventDefault();
               e.stopPropagation();
               // Couleur reprise par Entrée sur une ligne encore vide : retirée, le curseur reste sur la ligne
@@ -2353,6 +2389,8 @@ export const prepareHtmlPreview = (
             }
           } else if (event.data.type === 'SET_SCROLL') {
             startRestore(event.data.scrollY, event.data.ratio, event.data.preferRatio);
+          } else if (event.data.type === 'NF_CODE_TOKENS' && event.source === window.parent) {
+            codeColors.receive(event.data.blocks);
           } else if (event.data.type === 'SET_SHORTCUTS') {
             nfShortcuts = Array.isArray(event.data.combos) ? event.data.combos : [];
           } else if (event.data.type === 'SET_PREVIEW_THEME') {

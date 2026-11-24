@@ -29,6 +29,8 @@ export interface PreviewEditing {
   pasteText(doc: Document, text: string): boolean
   /** Flèche droite : true si le curseur était au bout d'un texte coloré (la frappe suivante en sort). */
   armExit(doc: Document): boolean
+  /** Curseur au bout de l'élément, sortie armée (Tab dans une couleur d'un bloc de code). */
+  armElement(doc: Document, el: Element): void
   /** Oublie la sortie armée (autre touche, clic, déplacement du curseur). */
   disarm(): void
   /** Après une saisie : une coloration reprise par Entrée qui contient du texte devient normale. */
@@ -551,6 +553,7 @@ export function createPreviewEditing(): PreviewEditing {
   }
 
   function insertCodeNewline(doc: Document): boolean {
+    const exiting = armed
     armed = null
     const sel = doc.getSelection()
     if (!sel || !sel.rangeCount || !doc.body) return false
@@ -583,6 +586,20 @@ export function createPreviewEditing(): PreviewEditing {
     const insert = typed + (atEnd ? NL : '')
     let node: Node = range.startContainer
     let offset = range.startOffset
+    // Au bout d'une couleur posée à la main : la ligne suivante n'est pas colorée
+    const colored =
+      codeFormatAtEnd(node, offset) || (exiting && exiting.contains(node) ? exiting : null)
+    if (colored && colored.parentNode && pre.contains(colored)) {
+      writeAfter(
+        doc,
+        colored.parentNode,
+        Array.prototype.indexOf.call(colored.parentNode.childNodes, colored) + 1,
+        insert
+      )
+      const written = doc.getSelection()!.getRangeAt(0)
+      placeCaret(doc, written.startContainer, typed.length)
+      return true
+    }
     if (node.nodeType !== TEXT) {
       // <code><br></code> (bloc vide) : le <br> de remplissage n'a plus lieu d'être
       const holder = node as Element
@@ -716,15 +733,64 @@ export function createPreviewEditing(): PreviewEditing {
     return found
   }
 
+  /** Dans un bloc de code : l'élément qui tient le code (<code> ou <pre>), sinon null. */
+  function codeRoot(node: Node): Element | null {
+    const el = isElement(node) ? node : node.parentElement
+    const pre = el && el.closest ? el.closest('pre') : null
+    if (!el || !pre) return null
+    const code = el.closest('code')
+    return code && pre.contains(code) ? code : pre
+  }
+
+  /**
+   * Couleur posée à la main au bout de laquelle est le curseur, dans un bloc de code. Ni la coloration du
+   * code (spans k, t, f…), qu'on traverse sans s'arrêter, ni un champ de snippet, où la saisie reste.
+   */
+  function codeFormatAtEnd(node: Node, offset: number): Element | null {
+    const code = codeRoot(node)
+    if (!code) return null
+    const from = isElement(node) ? node : node.parentElement
+    const field = from ? from.closest('[data-nf-field]') : null
+    const root = field && code.contains(field) ? field : code
+    if (node.nodeType === TEXT && offset < (node.textContent || '').length) return null
+    if (isElement(node) && offset < node.childNodes.length) return null
+    let n: Node = node
+    let found: Element | null = isElement(node) && node !== root ? node : null
+    while (n !== root && n.parentNode && n.parentNode !== root) {
+      if (n.nextSibling && (n.nextSibling.textContent || '') !== '') break
+      n = n.parentNode
+      if (isElement(n)) found = n
+    }
+    if (!found || FORMAT_TAGS.indexOf(found.nodeName.toUpperCase()) === -1) return null
+    const classes = (found.getAttribute('class') || '').trim()
+    const token = classes.length === 1 && 'ktfsncvmx'.indexOf(classes) !== -1
+    return token ? null : found
+  }
+
   function armExit(doc: Document): boolean {
     const sel = doc.getSelection()
     if (!sel || !sel.rangeCount || !sel.isCollapsed) return false
     const r = sel.getRangeAt(0)
-    if (!doc.body || isNativeZone(r.startContainer, doc.body)) return false
-    const el = formatAncestorAtEnd(r.startContainer, r.startOffset, doc.body)
+    if (!doc.body) return false
+    const inCode = !!codeRoot(r.startContainer)
+    if (!inCode && isNativeZone(r.startContainer, doc.body)) return false
+    const el = inCode
+      ? codeFormatAtEnd(r.startContainer, r.startOffset)
+      : formatAncestorAtEnd(r.startContainer, r.startOffset, doc.body)
     if (!el || el === armed) return false
     armed = el
     return true
+  }
+
+  function armElement(doc: Document, el: Element): void {
+    const r = doc.createRange()
+    r.selectNodeContents(el)
+    r.collapse(false)
+    let last: Node = el
+    while (last.lastChild) last = last.lastChild
+    if (last.nodeType === TEXT) placeCaret(doc, last, (last.textContent || '').length)
+    else placeCaret(doc, r.startContainer, r.startOffset)
+    armed = el
   }
 
   function disarm(): void {
@@ -751,7 +817,8 @@ export function createPreviewEditing(): PreviewEditing {
     }
     const r = sel.getRangeAt(0)
     const node = r.startContainer
-    if (!doc.body || !doc.body.contains(node) || isNativeZone(node, doc.body)) {
+    const inCode = codeRoot(node)
+    if (!doc.body || !doc.body.contains(node) || (!inCode && isNativeZone(node, doc.body))) {
       armed = null
       return false
     }
@@ -777,6 +844,8 @@ export function createPreviewEditing(): PreviewEditing {
         isElement(prev) &&
         prev.nodeName !== 'BR' &&
         prev.nodeName !== 'IMG' &&
+        // Bloc de code : le texte reste dans son <code>
+        !(inCode && prev.nodeName === 'CODE') &&
         isInline(prev)
       ) {
         writeAfter(doc, node, r.startOffset, text)
@@ -1030,6 +1099,7 @@ export function createPreviewEditing(): PreviewEditing {
     insertTextOutside,
     insertCodeNewline,
     armExit,
+    armElement,
     disarm,
     settleCarry,
     dropCarry,

@@ -173,6 +173,7 @@ pre{
   line-height: 1.5;
   color: var(--text);
 }
+pre code{ background:none; padding:0; border-radius:0; color:inherit; font-size:1em; }
 pre .k{ color: #569cd6; }       /* mots-clés */
 pre .t{ color: #4ec9b0; }       /* types / classes */
 pre .f{ color: var(--yellow); } /* fonctions */
@@ -273,6 +274,9 @@ pre .f, .code-view .f, span.f { color: #dcdcaa !important; }
 pre .s, .code-view .s, span.s { color: #ce9178 !important; }
 pre .n, .code-view .n, span.n { color: #b5cea8 !important; }
 pre .c, .code-view .c, span.c:not(.lang) { color: #6a9955 !important; font-style: italic; }
+pre .v{ color: #9cdcfe; } /* variables, attributs */
+pre .m{ color: #c586c0; } /* annotations, directives */
+pre .x{ color: var(--text); } /* texte normal dans une chaîne */
 /* Couleurs par initiale (snippets /hb /ht /hy /ho /hl /hg /hp /ha /hr), pour le code comme pour le texte.
    Les étiquettes .tag.b / .tag.p / .tag.o / .tag.g gardent leur propre style. */
 .b:not(.tag){ color: #569cd6; }          /* bleu */

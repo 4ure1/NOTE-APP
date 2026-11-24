@@ -184,6 +184,11 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   flèche part du haut (`makeTopRoom`), barre de carte jamais sur un point de bord (`placeBar`).
   Poignées de taille : coin bas-droit d'une carte (largeur + `min-height`), coin bas-droit du canvas (hauteur, et
   largeur jusqu'à la pleine largeur). Cartes d'une rangée `.nodes` (flex) : poignée de taille dans `blockDrag.ts`.
+- Alignement souple : `createSnapping` (`src/shared/snapping.ts`, calcul pur) accroche à 6 px d'écran (Alt l'ignore) ;
+  option `snapping` de `installCanvasEditor` (déplacement, taille, sélection de cartes, rangement) et de
+  `installBlockDrag` (poignée de largeur des blocs et des images en %, cartes en rangée, « Égaliser »).
+  Sélection de cartes d'un canvas : Ctrl+clic, clic sur la poignée, cadre tiré dans le vide ; un clic dans un texte la
+  vide, sinon Retour arrière supprimerait les cartes. Largeur d'un bloc : `style="width: 50%"`, retirée à 100 %.
 - Zoom de l'aperçu = `zoom` CSS sur le `<body>` : tout repère positionné en coordonnées d'écran (poignées, menus,
   sélections, fantôme) va dans `<html>` (`document.documentElement`), jamais dans le `<body>` ; les mesures
   `offsetLeft`/`offsetWidth` (pixels CSS) et la souris (pixels d'écran) se convertissent par le facteur
@@ -210,8 +215,15 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   `STYLE_CLASS` (`pasteSanitize.ts`), sinon elle est perdue au collage. Export Word : aucune mise en forme (texte seul).
 - Fermeture auto dans l'aperçu : `createAutoPairs` (`src/shared/autoPairs.ts`) : `( [ {` partout, `"` dans le code
   seulement, jamais `'` (français) ; inactif pendant une session de champs de snippet. Monaco : `monacoConfig.ts`.
-- Ctrl+Maj+H (`utils/codeHighlighter.ts`) ne colore que les blocs en texte simple et ne remplace que leur texte
-  (attributs et langage gardés) ; un bloc qui contient une balise n'est pas touché.
+- Couleurs du code dans l'aperçu : affichées seulement (API CSS Custom Highlight, `src/shared/codeColors.ts`), jamais
+  écrites dans la note. L'iframe envoie le texte des blocs (`NF_CODE_HIGHLIGHT`), l'app répond par des positions
+  (`NF_CODE_TOKENS`, `utils/codeTokensResponder.ts`, highlight.js côté app seulement). Langage : classe `language-…`,
+  sinon étiquette `.lang` juste avant, sinon deviné (`SIGNATURES` puis highlight.js, `utils/codeHighlighter.ts`) ;
+  liste dans `src/shared/codeLanguages.ts`. Un texte coloré à la main (span avec classe ou style) garde sa couleur.
+- Écrire les couleurs (`highlightAllCodeBlocksInHtml`) : Ctrl+Maj+H, et l'export HTML / PDF (`fill`, sur la copie
+  exportée). Attributs, langage et mise en forme manuelle gardés ; un bloc déjà coloré n'est pas repris sans `fill`.
+- Dans un bloc de code, Tab ou Flèche droite au bout d'une couleur posée à la main en sort sans ajouter d'espace
+  (`armElement`, `codeFormatAtEnd`), Entrée aussi ; les spans de coloration `k t f s n c` n'ont pas de halo.
 - Annuler dans l'aperçu (Ctrl+Z, Ctrl+Y, Ctrl+Maj+Z) : `createUndoHistory` (`src/shared/undoHistory.ts`), pas celui
   du navigateur. Toute modification de la note dans l'aperçu doit appeler `recordUndo()` AVANT de toucher au DOM
   (beforeinput, touches Entrée/Retour/Suppr/Tab, insertSnippet, collage, `beforeChange` du canvas et du

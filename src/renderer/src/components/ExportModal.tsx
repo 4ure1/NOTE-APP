@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react'
 import Modal from './Modal'
+import { highlightAllCodeBlocksInHtml } from '../utils/codeHighlighter'
 import { PdfIcon, DocIcon, GlobeIcon, ShareIcon, XIcon } from './Icons'
 
 interface ExportModalProps {
@@ -40,7 +41,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           format: selectedFormat,
           title: title.trim() || 'Note',
           content,
-          htmlRendered: htmlRendered || content
+          // Les couleurs du code ne sont qu'affichées dans l'aperçu : écrites ici, dans l'export seulement
+          htmlRendered:
+            htmlRendered && selectedFormat !== 'docx'
+              ? highlightAllCodeBlocksInHtml(htmlRendered, { fill: true }).newHtml
+              : htmlRendered || content
         })
 
         if (res.success && res.filePath) {

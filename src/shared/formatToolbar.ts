@@ -1,5 +1,5 @@
 /**
- * Barre de mise en forme de l'aperçu éditable : apparaît au-dessus d'un texte sélectionné (hors code)
+ * Barre de mise en forme de l'aperçu éditable : apparaît au-dessus d'un texte sélectionné (code compris)
  * et pose des classes du thème des notes, jamais de style en ligne :
  * - couleur du texte : .b .t .y .o .l .g .p .a .r (et .base pour la couleur normale) ;
  * - surlignage : .hl-yellow .hl-green .hl-blue .hl-pink .hl-orange ;
@@ -63,6 +63,7 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
   const TOGGLE_TAGS: Record<string, string> = { bold: 'STRONG', italic: 'EM', underline: 'U' }
   const BLOCK_TAGS = [
     'P',
+    'PRE',
     'LI',
     'H1',
     'H2',
@@ -91,21 +92,13 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
 
   const isElement = (n: Node | null): n is Element => !!n && n.nodeType === 1
 
-  /** Texte qu'on ne met pas en forme : code, SVG, zones non éditables, interface de l'aperçu. */
+  /** Texte qu'on ne met pas en forme : SVG, zones non éditables, interface de l'aperçu. */
   function isExcluded(node: Node): boolean {
     let n: Node | null = node
     while (n && n !== doc.body) {
       if (isElement(n)) {
         const tag = n.nodeName.toUpperCase()
-        if (
-          tag === 'PRE' ||
-          tag === 'CODE' ||
-          tag === 'SVG' ||
-          tag === 'SCRIPT' ||
-          tag === 'STYLE'
-        ) {
-          return true
-        }
+        if (tag === 'SVG' || tag === 'SCRIPT' || tag === 'STYLE') return true
         if (n.getAttribute('contenteditable') === 'false' || n.hasAttribute(HELPER)) return true
       }
       n = n.parentNode

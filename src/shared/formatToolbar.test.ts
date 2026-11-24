@@ -115,11 +115,13 @@ describe('formatToolbar : limites', () => {
     )
   })
 
-  it('ne touche jamais au code', () => {
+  it('met en forme une partie d’un bloc de code, sans toucher au reste', () => {
     document.body.innerHTML = '<pre><code>const a = 1</code></pre>'
     select(text('code'), 0, text('code'), 5)
-    expect(tools.apply('color', 'r')).toEqual([])
-    expect(document.body.innerHTML).toBe('<pre><code>const a = 1</code></pre>')
+    expect(tools.apply('color', 'r')).toHaveLength(1)
+    expect(document.body.innerHTML).toBe(
+      '<pre><code><span class="r">const</span> a = 1</code></pre>'
+    )
   })
 
   it('ne fait rien sans sélection', () => {

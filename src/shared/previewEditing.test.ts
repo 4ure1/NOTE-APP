@@ -475,3 +475,55 @@ describe('keepEmptyFormat : effacer le texte d’une couleur la garde', () => {
     expect(document.body.innerHTML).toBe('<p><span class="o">y</span></p>')
   })
 })
+
+describe('couleur posée à la main dans un bloc de code', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<pre><code>a <span class="o">mot</span></code></pre>'
+  })
+
+  it('Flèche droite au bout : la frappe suivante en sort, dans le <code>', () => {
+    setCaret(textNode('span'), 3)
+    expect(editing.armExit(document)).toBe(true)
+    expect(editing.insertTextOutside(document, ';')).toBe(true)
+    expect(document.body.innerHTML).toBe('<pre><code>a <span class="o">mot</span>;</code></pre>')
+  })
+
+  it('Tab (armElement) depuis le milieu : même sortie, sans espace ajoutée', () => {
+    setCaret(textNode('span'), 1)
+    editing.armElement(document, document.querySelector('span')!)
+    expect(caret().offset).toBe(3)
+    editing.insertTextOutside(document, ')')
+    expect(document.querySelector('code')!.innerHTML).toBe('a <span class="o">mot</span>)')
+  })
+
+  it('Entrée au bout : la ligne suivante n’est pas colorée', () => {
+    setCaret(textNode('span'), 3)
+    expect(editing.insertCodeNewline(document)).toBe(true)
+    expect(document.querySelector('code')!.innerHTML).toBe('a <span class="o">mot</span>\n\n')
+    expect(caret().node).toBe(document.querySelector('span')!.nextSibling)
+    expect(caret().offset).toBe(1)
+  })
+
+  it('champ de snippet : Entrée y reste', () => {
+    document.body.innerHTML = '<pre><span data-nf-field="1">int x;</span></pre>'
+    setCaret(textNode('span'), 6)
+    expect(editing.armExit(document)).toBe(false)
+    editing.insertCodeNewline(document)
+    expect(document.querySelector('span')!.textContent).toBe('int x;\n\n')
+  })
+
+  it('code déjà coloré (Ctrl+Maj+H) : Flèche droite et Entrée comme avant', () => {
+    document.body.innerHTML = '<pre><span class="k">return</span> 1</pre>'
+    setCaret(textNode('span'), 6)
+    expect(editing.armExit(document)).toBe(false)
+    editing.insertCodeNewline(document)
+    expect(document.querySelector('span')!.textContent).toBe('return\n')
+  })
+
+  it('sans couleur au bout du code : rien à faire', () => {
+    document.body.innerHTML = '<pre><code>abc</code></pre>'
+    setCaret(textNode('code'), 3)
+    expect(editing.armExit(document)).toBe(false)
+    expect(editing.insertTextOutside(document, 'd')).toBe(false)
+  })
+})

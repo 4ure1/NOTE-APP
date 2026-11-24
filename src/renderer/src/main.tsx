@@ -9,6 +9,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { applySavedAppTheme } from './utils/appTheme'
+import { installCodeTokensResponder } from './utils/codeTokensResponder'
 import { APP_NAME, AUTHOR_GITHUB, COPYRIGHT } from './utils/credits'
 
 console.info(
@@ -18,6 +19,8 @@ console.info(
 )
 
 applySavedAppTheme()
+// Couleurs du code dans les aperçus (analyse côté app, rien n'est écrit dans la note)
+installCodeTokensResponder(window)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
