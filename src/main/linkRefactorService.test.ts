@@ -151,6 +151,30 @@ describe('linkRefactorService - Tests d’intégration sur dossier temporaire', 
     expect(noteFingerprints.check(sommaire)).toBeNull()
   })
 
+  it('un plan ou une annulation d’un coffre ne touche jamais un autre coffre', async () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'note-app-test-vault-'))
+    try {
+      for (const dir of [tempVaultDir, other]) fs.writeFileSync(path.join(dir, 'N.html'), 'x')
+      // Plan préparé dans le premier coffre, appliqué après un changement de coffre
+      const stale = prepareRenameOrMove(tempVaultDir, 'N.html', 'M', false, false)
+      expect((await applyRenameOrMove(other, stale)).success).toBe(false)
+      expect(fs.existsSync(path.join(other, 'N.html'))).toBe(true)
+
+      const plan = prepareRenameOrMove(tempVaultDir, 'N.html', 'M', false, false)
+      const done = await applyRenameOrMove(tempVaultDir, plan)
+      expect(done.success).toBe(true)
+      fs.writeFileSync(path.join(other, 'M.html'), 'y')
+      expect((await undoRenameOrMove(other)).success).toBe(false)
+      expect((await undoRenameOrMove(other, done.operationId)).success).toBe(false)
+      expect(fs.existsSync(path.join(other, 'M.html'))).toBe(true)
+      // De retour dans le premier coffre, l'annulation marche toujours
+      expect((await undoRenameOrMove(tempVaultDir)).success).toBe(true)
+      expect(fs.existsSync(path.join(tempVaultDir, 'N.html'))).toBe(true)
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true })
+    }
+  })
+
   describe('confiance limitée au plan envoyé par le renderer', () => {
     const setupVault = (): { noteA: string; plan: ReturnType<typeof prepareRenameOrMove> } => {
       const noteA = path.join(tempVaultDir, 'NoteA.html')

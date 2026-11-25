@@ -33,12 +33,18 @@ import { installTableTools } from '../utils/tableTools'
 import { installFormatToolbar } from '../utils/formatToolbar'
 import { createNoteStyle } from '../utils/noteStyle'
 import { createSnapping } from '../utils/snapping'
+import { InsertFrame } from './InsertBar'
+import { setInsertBarOpen, useInsertBar } from '../utils/insertBar'
+import { findInsertSnippet, type InsertItem } from '../utils/insertItems'
+import { getSnippetBodyText } from '../utils/snippetEngine'
+import { createPreviewInsert } from '../utils/previewInsert'
+import { ICON_COLORS, ICON_SIZES } from '../utils/noteIcons'
 import { createCodeColors } from '../utils/codeColors'
 import { CODE_LANGUAGES } from '../utils/codeLanguages'
 import { sanitizePastedHtml } from '../utils/pasteSanitize'
 import { rankSnippets } from '../utils/snippetRanking'
 import { enterJumpsToNextListField } from '../utils/listFieldEnter'
-import { notesThemeHref } from '../utils/notesTheme'
+import { notesThemeHref, resolveNotesThemeVariable } from '../utils/notesTheme'
 import { previewMatchesNote } from '../utils/noteSaveGuard'
 import { notifyApiError } from '../utils/apiError'
 
@@ -62,6 +68,8 @@ interface CodeWorkspaceProps {
   // Note dont `value` est issu (lecture terminée) ; null pendant le chargement d'une autre note
   contentFilePath?: string | null
   isHtmlFullscreen?: boolean
+  /** Notes et PDF du dossier (barre d'insertion). */
+  allNotes?: string[]
   onToggleHtmlFullscreen?: () => void
   zoomLevel?: number
   isZenMode?: boolean
@@ -500,6 +508,9 @@ export const prepareHtmlPreview = (
         var noteStyle = createNoteStyle(document);
         // Couleurs du code à la frappe, affichées seulement : src/shared/codeColors.ts (analyse côté app)
         var createCodeColors = ${createCodeColors.toString()};
+        // Insertion depuis la barre de l'app (clic, glisser) : src/shared/previewInsert.ts
+        var createPreviewInsert = ${createPreviewInsert.toString()};
+        var noteIconOptions = ${JSON.stringify({ sizes: ICON_SIZES, colors: ICON_COLORS })};
         var codeLanguages = ${JSON.stringify(CODE_LANGUAGES)};
         // Collage riche nettoyé : src/shared/pasteSanitize.ts (fonction autonome)
         var sanitizePastedHtml = ${sanitizePastedHtml.toString()};
@@ -550,8 +561,10 @@ export const prepareHtmlPreview = (
         // par script (Entrée, snippets, canvas, glisser-déposer) et se vide dès que le DOM change hors d'elle.
         // Un instantané est pris AVANT chaque modification (recordUndo).
         var undoHistory = createUndoHistory(document);
+        // Insertion depuis la barre : une seule étape d'annulation, prise avant
+        var undoPaused = false;
         function recordUndo(kind, data) {
-          if (isLiveEditEnabled) undoHistory.record(kind || 'edit', data);
+          if (isLiveEditEnabled && !undoPaused) undoHistory.record(kind || 'edit', data);
         }
         window.addEventListener('keydown', function(e) {
           if (!isLiveEditEnabled || e.altKey || !(e.ctrlKey || e.metaKey)) {
@@ -572,7 +585,7 @@ export const prepareHtmlPreview = (
         // Position du curseur quand Flèche droite a armé la sortie d'une coloration
         var exitArmedAt = null;
         // Cartes et flèches des .canvas : écouteurs posés avant ceux de l'aperçu (Suppr sur une flèche)
-        installCanvasEditor(document, {
+        var canvasEditor = installCanvasEditor(document, {
           geometry: createCanvasGeometry(),
           snapping: snapping,
           onChange: emitDocChange,
@@ -587,12 +600,13 @@ export const prepareHtmlPreview = (
           isEnabled: function() { return isLiveEditEnabled; }
         });
         var tableTools = installTableTools(document, {
+          icons: noteIconOptions,
           style: noteStyle,
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
         });
-        installBlockDrag(document, {
+        var blockDrag = installBlockDrag(document, {
           snapping: snapping,
           style: noteStyle,
           onChange: emitDocChange,
@@ -609,6 +623,21 @@ export const prepareHtmlPreview = (
         });
         codeColors.refresh();
         window.addEventListener('load', function() { codeColors.refresh(); });
+        var previewInsert = createPreviewInsert(document, {
+          isEnabled: function() { return isLiveEditEnabled; },
+          beforeChange: function() { if (snippetSession) endSnippetSession(false); recordUndo('edit'); },
+          onChange: emitDocChange,
+          resolve: function(prefix) {
+            var own = snippetsData.filter(function(s) { return s && s.prefix === prefix && s.scope !== 'markdown'; })[0];
+            return own || generateDynamicSnippets(prefix).filter(function(s) { return s.prefix === prefix && s.scope !== 'markdown'; })[0] || null;
+          },
+          preview: function(snip) { return buildSnippetFragment(document, snip.body, '', new Date(), snippetVariables).fragment; },
+          insertSnippet: function(snip) { currentTriggerRange = null; insertSnippet(snip); },
+          insertFragment: function(fragment) { previewEditing.insertFragment(document, fragment); },
+          quietly: function(run) { undoPaused = true; try { run(); } finally { undoPaused = false; } },
+          drop: blockDrag,
+          dropInCanvas: function(canvas, at, content) { canvasEditor.dropNode(canvas, at, content); }
+        });
 
         // Pas d'envoi au blur : quitter l'aperçu ne doit jamais enregistrer la note.
         // Seules les saisies (input, Entrée, snippets, collage…) appellent emitDocChange.
@@ -1927,6 +1956,11 @@ export const prepareHtmlPreview = (
           }
           // Retour arrière entre ( et ) : la fermante part aussi (src/shared/autoPairs.ts)
           pendingPair = '';
+          if (type === 'deleteContentBackward' && previewInsert.deleteIcon()) {
+            e.preventDefault();
+            emitDocChange();
+            return;
+          }
           if (!snippetSession && type === 'deleteContentBackward') autoPairs.dropClosing(document);
           // Effacer tout le texte d'une couleur (ou d'un code, d'une touche…) la garde vide, halo compris ;
           // un second effacement la retire (src/shared/previewEditing.ts)
@@ -2039,7 +2073,7 @@ export const prepareHtmlPreview = (
             : null;
           if (richHtml && !(pasteAnchor && pasteAnchor.closest && pasteAnchor.closest('pre, code'))) {
             var cleaned = sanitizePastedHtml(document, richHtml);
-            if ((cleaned.textContent || '').trim() || cleaned.querySelector('img, hr, table')) {
+            if ((cleaned.textContent || '').trim() || cleaned.querySelector('img, hr, table, svg')) {
               e.preventDefault();
               e.stopPropagation();
               previewEditing.insertFragment(document, cleaned);
@@ -2389,6 +2423,10 @@ export const prepareHtmlPreview = (
             }
           } else if (event.data.type === 'SET_SCROLL') {
             startRestore(event.data.scrollY, event.data.ratio, event.data.preferRatio);
+          } else if (event.data.type === 'NF_INSERT' && event.source === window.parent) {
+            if (event.data.item) previewInsert.insert(event.data.item);
+          } else if (event.data.type === 'NF_INSERT_DRAG' && event.source === window.parent) {
+            if (event.data.item) previewInsert.drag(event.data.phase, event.data.x, event.data.y, event.data.item);
           } else if (event.data.type === 'NF_CODE_TOKENS' && event.source === window.parent) {
             codeColors.receive(event.data.blocks);
           } else if (event.data.type === 'SET_SHORTCUTS') {
@@ -2557,6 +2595,7 @@ export default function CodeWorkspace({
   contentFilePath = currentFilePath,
   editorMode,
   isHtmlFullscreen: externalFullscreen,
+  allNotes = [],
   onToggleHtmlFullscreen: externalToggleFullscreen,
   zoomLevel,
   isZenMode = false,
@@ -2611,6 +2650,7 @@ export default function CodeWorkspace({
   }, [])
 
   const isFullscreen = externalFullscreen !== undefined ? externalFullscreen : internalFullscreen
+  const insertBar = useInsertBar()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const monacoRef = useRef<typeof import('monaco-editor') | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -3227,7 +3267,41 @@ export default function CodeWorkspace({
     isLivePreviewEditable
   ])
 
+  // Barre d'insertion : dans le code s'il a le curseur (ou s'il est seul affiché), sinon dans l'aperçu
+  const insertInCode = (item: InsertItem): boolean => {
+    const editor = editorRef.current
+    if (!editor || editorMode === 'preview') return false
+    if (editorMode === 'live' && !editor.hasTextFocus()) return false
+    let body: string
+    if (item.kind === 'snippet') {
+      const snippet = findInsertSnippet(item.prefix, snippets)
+      if (!snippet) return false
+      body = resolveNotesThemeVariable(getSnippetBodyText(snippet.body), currentFilePath)
+    } else {
+      // Texte littéral : les signes propres aux snippets de Monaco sont échappés
+      body = item.html.replace(/[\\$}]/g, '\\$&')
+    }
+    editor.focus()
+    const controller = editor.getContribution('snippetController2') as
+      | (monaco.editor.IEditorContribution & { insert: (template: string) => void })
+      | null
+    if (!controller) return false
+    controller.insert(body)
+    return true
+  }
+
   return (
+    <InsertFrame
+      open={insertBar.open && isHtml && !isZenMode && !isFullscreen}
+      layout={insertBar.layout}
+      getFrame={() => (editorMode === 'edit' ? null : iframeRef.current)}
+      insertInCode={insertInCode}
+      onHide={() => setInsertBarOpen(false)}
+      snippets={snippets}
+      notes={allNotes}
+      currentFile={currentFilePath}
+      currentContent={value}
+    >
     <div
       ref={containerRef}
       style={{
@@ -3522,5 +3596,6 @@ export default function CodeWorkspace({
         </div>
       )}
     </div>
+    </InsertFrame>
   )
 }

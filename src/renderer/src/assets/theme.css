@@ -559,3 +559,43 @@ img.bd{ border-radius: 8px; }
 .bd.bd-square{ border-radius: 0 !important; }
 .bd.bd-pill{ border-radius: 1.6em !important; }
 table.bd.bd-square > * > tr > *{ border-radius: 0 !important; }
+
+/* Icônes (barre d'insertion) : SVG en ligne, trait de la couleur du texte ; couleurs .b .g .r… */
+.ico{ display:inline-block; width:1.5em; height:1.5em; vertical-align:-0.36em; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+.ico.ico-l{ width:2.8em; height:2.8em; vertical-align:-0.9em; }
+.ico.ico-xl{ width:4.6em; height:4.6em; vertical-align:-1.8em; }
+/* Icône posée dans un canvas : carte sans cadre, à relier par des flèches ; sa couleur est celle de la carte */
+.node.icon{ background:none; border-color:transparent; padding:6px 8px; text-align:center; }
+.node.icon p{ margin:0; }
+.node.icon .ico{ width:3.4em; height:3.4em; color:var(--node); }
+.node.icon .node-title{ margin:4px 0 0; }
+
+/* ==== Téléphone ==== */
+/* Écrans étroits tactiles seulement : un aperçu étroit dans l'app (côte à côte) garde la mise en page.
+   Reste en fin de fichier : l'export HTML reprend cette partie après le style propre à la note. */
+@media (max-width: 820px) and (hover: none) and (pointer: coarse){
+  html{ -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  body{ padding:20px 14px 56px !important; overflow-wrap:break-word; }
+  .container{ max-width:100% !important; width:auto !important; padding-left:0 !important; padding-right:0 !important; }
+  h1{ font-size:clamp(1.5em, 8vw, 2.1em) !important; letter-spacing:0 !important; }
+  h2{ font-size:1.35em !important; }
+  img, video, iframe, svg:not(.ico):not(.canvas-links){ max-width:100% !important; }
+  img{ height:auto !important; }
+  img[style*="width"]{ min-width:min(100%, 220px); }
+  /* Tableau plus large que l'écran : il défile seul, la page non */
+  table{ display:block !important; width:fit-content !important; max-width:100% !important; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  th, td{ padding:8px 10px; }
+  pre{ max-width:100% !important; font-size:0.8em; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  .duo, [style*="grid-template-columns"]{ grid-template-columns:minmax(0, 1fr) !important; width:100% !important; }
+  .nodes{ flex-direction:column; align-items:stretch; }
+  .nodes > .node{ flex:0 0 auto !important; width:auto !important; }
+  :is(.step, .note, .result, .quiz-item, .figure, pre, blockquote, figure, details)[style*="width"]{ width:auto !important; max-width:100% !important; }
+  .step, .note, .result{ padding-left:14px; padding-right:14px; }
+  ul, ol{ margin-left:4px; padding-left:24px; }
+  /* Canvas : réduit à la largeur de l'écran (largeur réelle --cw inscrite dans la copie) ; sans elle, il défile */
+  .canvas{ width:100% !important; max-width:100%; overflow-x:auto !important; -webkit-overflow-scrolling:touch; overscroll-behavior-x:contain; }
+  :has(> .canvas){ container-type:inline-size; }
+  .canvas[style*="--cw"]{ width:var(--cw) !important; max-width:none !important; overflow:hidden !important; zoom:min(1, tan(atan2(100cqi, var(--cw)))); }
+  .fs-36, .fs-48, .fs-72{ font-size:clamp(20pt, 9vw, 36pt); }
+  .ico.ico-xl{ width:3.6em; height:3.6em; }
+}

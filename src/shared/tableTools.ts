@@ -24,6 +24,11 @@ export interface TableToolsOptions {
   isEnabled: () => boolean
   /** Alignement et bordures du menu ; absent : pas affichés. */
   style?: NoteStyle
+  /** Tailles et couleurs des icônes (clic droit) ; absent : pas de menu d'icône. */
+  icons?: {
+    sizes: Array<{ id: string; label: string }>
+    colors: Array<{ id: string; label: string; hex: string }>
+  }
 }
 
 export interface TableTools {
@@ -670,13 +675,68 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     }
   }
 
+  /** Couleur et taille d'une icône ; dans un canvas, la couleur est celle de sa carte. */
+  function iconRows(
+    container: HTMLElement,
+    ico: Element,
+    icons: NonNullable<TableToolsOptions['icons']>
+  ): void {
+    const inCanvas = !!ico.closest('.node.icon')
+    if (!inCanvas) {
+      title(container, "Couleur de l'icône")
+      const ids = icons.colors.map((c) => c.id).filter((c) => c)
+      const row = doc.createElement('div')
+      row.className = 'nf-ctx-swatches'
+      icons.colors.forEach((c) => {
+        const s = doc.createElement('div')
+        const current = c.id
+          ? ico.classList.contains(c.id)
+          : !ids.some((i) => ico.classList.contains(i))
+        s.className = 'nf-ctx-swatch' + (current ? ' nf-current' : '')
+        s.style.background = c.hex
+        s.title = c.label
+        s.addEventListener('mousedown', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          before()
+          ids.forEach((i) => ico.classList.remove(i))
+          if (c.id) ico.classList.add(c.id)
+          closeMenu()
+          options.onChange()
+        })
+        row.appendChild(s)
+      })
+      container.appendChild(row)
+      title(container, "Taille de l'icône")
+      icons.sizes.forEach((size) => {
+        const on = size.id
+          ? ico.classList.contains('ico-' + size.id)
+          : !icons.sizes.some((s) => s.id && ico.classList.contains('ico-' + s.id))
+        item(
+          container,
+          size.label,
+          () => {
+            icons.sizes.forEach((s) => {
+              if (s.id) ico.classList.remove('ico-' + s.id)
+            })
+            if (size.id) ico.classList.add('ico-' + size.id)
+          },
+          on ? 'nf-on' : ''
+        )
+      })
+      separator(container)
+    }
+    item(container, "Supprimer l'icône", () => ico.remove(), 'nf-danger')
+  }
+
   function openMenu(
     x: number,
     y: number,
     cells: Element[],
     card: Element | null,
     list: Element | null = null,
-    image: Element | null = null
+    image: Element | null = null,
+    ico: Element | null = null
   ): void {
     closeMenu()
     ensureStyle()
@@ -757,6 +817,10 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
         })
       }
     }
+    if (ico && options.icons) {
+      if (cells.length || list || card) separator(m)
+      iconRows(m, ico, options.icons)
+    }
     if (image) {
       if (cells.length || list || card) separator(m)
       styleRows(m, [image], { block: "Place de l'image", border: "Bordure de l'image" })
@@ -822,7 +886,8 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     const listEl = cell ? null : target.closest('ul, ol')
     const list = listEl && doc.body && doc.body.contains(listEl) ? listEl : null
     const image = options.style && target.nodeName === 'IMG' ? target : null
-    if (!cell && !card && !list && !image) return
+    const ico = options.icons ? target.closest('svg.ico') : null
+    if (!cell && !card && !list && !image && !ico) return
     e.preventDefault()
     let cells: Element[] = []
     if (cell) {
@@ -832,7 +897,7 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
         cells = fromText.length > 1 && fromText.indexOf(cell) !== -1 ? fromText : [cell]
       }
     }
-    openMenu(e.clientX, e.clientY, cells, card, list, image)
+    openMenu(e.clientX, e.clientY, cells, card, list, image, ico)
   }
 
   function cellAfterTab(cell: Element, backwards: boolean): Element | null {

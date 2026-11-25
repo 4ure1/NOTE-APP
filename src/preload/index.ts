@@ -14,6 +14,7 @@ const api = {
   moveItem: (sourceRelativePath: string, targetFolderRelativePath: string) =>
     ipcRenderer.invoke('move-item', sourceRelativePath, targetFolderRelativePath),
   readNote: (relativePath: string) => ipcRenderer.invoke('read-note', relativePath),
+  peekNote: (relativePath: string) => ipcRenderer.invoke('peek-note', relativePath),
   writeNote: (relativePath: string, content: string, options?: { force?: boolean }) =>
     ipcRenderer.invoke('write-note', relativePath, content, options),
   deleteNote: (relativePath: string) => ipcRenderer.invoke('delete-note', relativePath),
@@ -183,6 +184,8 @@ const api = {
     content: string
     htmlRendered?: string
     defaultFileName?: string
+    notePath?: string
+    extraCss?: string
   }) => ipcRenderer.invoke('export-note', params),
   prepareRenameOrMove: (
     oldRelativePath: string,

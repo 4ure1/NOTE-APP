@@ -35,6 +35,12 @@ export interface CanvasEditor {
   /** Cartes sélectionnées (Ctrl+clic, clic sur la poignée, cadre tiré dans le vide). */
   select(nodes: Element[]): void
   selected(): Element[]
+  /** Nouvelle carte à l'endroit d'un dépôt ; html : icône (carte sans cadre). */
+  dropNode(
+    canvas: Element,
+    at: { clientX: number; clientY: number },
+    content: { title: string; html: string }
+  ): Element
   /** Aligne, égalise ou répartit les cartes sélectionnées. */
   arrange(action: CanvasArrange): void
   /** Recalcule les flèches d'un canvas (et retire celles dont une carte a disparu). */
@@ -316,6 +322,34 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     p.appendChild(doc.createElement('br'))
     appendIndented(node, title)
     appendIndented(node, p)
+    return node
+  }
+
+  function dropNode(
+    canvas: Element,
+    at: { clientX: number; clientY: number },
+    content: { title: string; html: string }
+  ): Element {
+    before()
+    const p = local(canvas, at)
+    const node = addNode(canvas, null, p) as HTMLElement
+    const title = node.querySelector('.node-title')
+    if (title) title.textContent = content.title
+    if (content.html) {
+      const width = 130
+      node.className = 'node icon blue'
+      node.style.width = width + 'px'
+      node.style.left = Math.max(0, Math.round(p.x - width / 2)) + 'px'
+      const holder = node.querySelector('p')
+      if (holder && title) {
+        holder.innerHTML = content.html
+        // L'icône au-dessus de son nom
+        node.insertBefore(holder, title)
+      }
+    }
+    growCanvas(canvas)
+    showUi(node)
+    options.onChange()
     return node
   }
 
@@ -1401,6 +1435,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     removeNode,
     cycleColor,
     setColor,
+    dropNode,
     select: setChosen,
     selected: () => chosen.slice(),
     arrange

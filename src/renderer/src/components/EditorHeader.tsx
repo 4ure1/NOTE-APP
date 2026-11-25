@@ -52,10 +52,15 @@ interface EditorHeaderProps {
   onHighlightCode?: () => void
   onOpenHistory?: () => void
   onOpenExport?: () => void
+  /** Enregistre une copie autonome, lisible sur téléphone (notes HTML). */
+  onSaveForPhone?: () => void
   isCopilotEnabled?: boolean
   onToggleCopilot?: () => void
   isOutlineOpen?: boolean
   onToggleOutline?: () => void
+  /** Barre d'insertion (notes HTML) ; absent : pas de bouton. */
+  isInsertBarOpen?: boolean
+  onToggleInsertBar?: () => void
 }
 
 export default function EditorHeader({
@@ -89,10 +94,13 @@ export default function EditorHeader({
   onHighlightCode,
   onOpenHistory,
   onOpenExport,
+  onSaveForPhone,
   isCopilotEnabled = true,
   onToggleCopilot,
   isOutlineOpen = false,
-  onToggleOutline
+  onToggleOutline,
+  isInsertBarOpen = false,
+  onToggleInsertBar
 }: EditorHeaderProps) {
   const [isAddingTag, setIsAddingTag] = useState(false)
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false)
@@ -179,7 +187,8 @@ export default function EditorHeader({
         onSelect: onToggleOutline
       },
       onOpenSideBySide && { label: 'Ouvrir un 2ᵉ panneau', onSelect: onOpenSideBySide },
-      onOpenInBrowser && { label: 'Ouvrir dans le navigateur', onSelect: onOpenInBrowser }
+      onOpenInBrowser && { label: 'Ouvrir dans le navigateur', onSelect: onOpenInBrowser },
+      onSaveForPhone && { label: 'Partager en un seul fichier HTML…', onSelect: onSaveForPhone }
     ],
     [
       onToggleCopilot && {
@@ -290,6 +299,18 @@ export default function EditorHeader({
               <CheckIcon size={13} style={{ color: 'var(--success-color)' }} />
               <span>{toastMessage}</span>
             </div>
+          )}
+
+          {onToggleInsertBar && (
+            <button
+              className="eh-btn"
+              aria-pressed={isInsertBarOpen}
+              onClick={onToggleInsertBar}
+              title="Barre d’insertion (Ctrl+Maj+A)"
+            >
+              <PlusIcon size={14} />
+              Insérer
+            </button>
           )}
 
           {/* Disposition : Code | Côte à côte | Aperçu */}

@@ -1,3 +1,4 @@
+import { buildStandaloneHtml } from '../shared/standaloneHtml'
 import { BrowserWindow, dialog } from 'electron'
 import fs from 'fs'
 import {
@@ -16,6 +17,10 @@ export interface ExportNoteParams {
   content: string
   htmlRendered?: string
   defaultFileName?: string
+  /** Note exportée (images et styles rangés à côté d'elle). */
+  notePath?: string
+  /** Réglages de l'app visibles dans l'aperçu : couleurs du thème, police des notes. */
+  extraCss?: string
 }
 
 /**
@@ -25,7 +30,8 @@ export async function exportToHtml(
   title: string,
   htmlContent: string,
   themeCss: string,
-  defaultFileName = 'note.html'
+  defaultFileName = 'note.html',
+  extraCss = ''
 ): Promise<{ success: boolean; filePath?: string; error?: string }> {
   try {
     const saveRes = await dialog.showSaveDialog({
@@ -38,51 +44,7 @@ export async function exportToHtml(
       return { success: false, error: 'Annulé par l\'utilisateur' }
     }
 
-    const fullHtml = `<!DOCTYPE html>
-<html lang="fr">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeXml(title)}</title>
-  <style>
-    ${themeCss}
-    body {
-      background-color: #121214;
-      color: #e4e4e7;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      line-height: 1.6;
-      margin: 0;
-      padding: 40px 20px;
-    }
-    .exported-container {
-      max-width: 900px;
-      margin: 0 auto;
-      background: #18181b;
-      padding: 40px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-    }
-    h1.note-title {
-      font-size: 2.2rem;
-      font-weight: 800;
-      margin-top: 0;
-      margin-bottom: 24px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      padding-bottom: 12px;
-      color: #f4f4f5;
-    }
-  </style>
-</head>
-<body>
-  <div class="exported-container">
-    <h1 class="note-title">${escapeXml(title)}</h1>
-    <div class="note-body">
-      ${htmlContent}
-    </div>
-  </div>
-</body>
-</html>`
+    const fullHtml = buildStandaloneHtml(title, htmlContent, themeCss, extraCss)
 
     fs.writeFileSync(saveRes.filePath, fullHtml, 'utf-8')
     return { success: true, filePath: saveRes.filePath }

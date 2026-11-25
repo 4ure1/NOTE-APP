@@ -137,6 +137,7 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
     'node',
     'node-title',
     'nodes',
+    'icon',
     'container',
     'bg-red',
     'bg-orange',
@@ -201,6 +202,36 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
     return true
   }
 
+  /** Icône de la barre d'insertion (svg.ico) : gardée, avec des formes simples seulement. */
+  function isIcon(el: Element): boolean {
+    return (' ' + (el.getAttribute('class') || '') + ' ').indexOf(' ico ') !== -1
+  }
+
+  function cleanIcon(svg: Element): void {
+    const SHAPES = ['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']
+    const GEOMETRY = /^(d|x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|width|height|points)$/
+    const ICON_CLASS = /^(ico|ico-l|ico-xl|al-(left|center|right)|[rogytbp])$/
+    const classes = (svg.getAttribute('class') || '').split(' ').filter((c) => ICON_CLASS.test(c))
+    Array.prototype.slice.call(svg.attributes).forEach((a: Attr) => {
+      if (['viewBox', 'role', 'aria-label'].indexOf(a.name) === -1) svg.removeAttribute(a.name)
+    })
+    svg.setAttribute('class', classes.join(' '))
+    Array.prototype.slice.call(svg.childNodes).forEach((n: Node) => {
+      const shape = n as Element
+      if (n.nodeType !== 1 || SHAPES.indexOf(n.nodeName.toLowerCase()) === -1) {
+        svg.removeChild(n)
+        return
+      }
+      while (shape.firstChild) shape.removeChild(shape.firstChild)
+      Array.prototype.slice.call(shape.attributes).forEach((a: Attr) => {
+        // Nombres et lettres de tracé seulement : ni url(), ni script
+        if (!GEOMETRY.test(a.name) || !/^[-0-9a-zA-Z.,\s]*$/.test(a.value)) {
+          shape.removeAttribute(a.name)
+        }
+      })
+    })
+  }
+
   function clean(node: Node): void {
     // Enfants d'abord (la liste change pendant le parcours)
     const children = Array.prototype.slice.call(node.childNodes) as Node[]
@@ -212,6 +243,10 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
       if (child.nodeType !== 1) return
       const el = child as Element
       const tag = el.nodeName.toUpperCase()
+      if (tag === 'SVG' && isIcon(el)) {
+        cleanIcon(el)
+        return
+      }
       if (DROP.indexOf(tag) !== -1) {
         el.remove()
         return

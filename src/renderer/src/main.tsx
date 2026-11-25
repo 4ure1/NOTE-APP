@@ -9,6 +9,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { applySavedAppTheme } from './utils/appTheme'
+import { swapVaultSession } from '../../shared/vaultSession'
 import { installCodeTokensResponder } from './utils/codeTokensResponder'
 import { APP_NAME, AUTHOR_GITHUB, COPYRIGHT } from './utils/credits'
 
@@ -22,8 +23,20 @@ applySavedAppTheme()
 // Couleurs du code dans les aperçus (analyse côté app, rien n'est écrit dans la note)
 installCodeTokensResponder(window)
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-)
+// Notes ouvertes et dossiers dépliés : ceux du coffre ouvert (src/shared/vaultSession.ts), avant l'affichage
+async function restoreVaultSession(): Promise<void> {
+  try {
+    const res = await window.api.listVaults()
+    if (res.success && !res.activeMissing) swapVaultSession(localStorage, res.activeVaultId)
+  } catch (err) {
+    console.error('[Coffres] session du coffre', err)
+  }
+}
+
+void restoreVaultSession().then(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>
+  )
+})

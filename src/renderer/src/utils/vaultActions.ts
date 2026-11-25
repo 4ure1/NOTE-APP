@@ -38,28 +38,38 @@ export const notifyVaultsChanged = (): void => {
   window.dispatchEvent(new Event(VAULTS_CHANGED_EVENT))
 }
 
-// Ouvre un coffre : l'app redémarre dessus (la saisie en attente est enregistrée à la fermeture)
-export async function switchToVault(vault: VaultInfo, ask = true): Promise<void> {
+// Change de coffre : le main écrit la saisie en attente puis recharge l'interface. En attendant, l'app est
+// figée sous un voile, pour qu'aucune frappe n'arrive après cet enregistrement.
+export async function openVault(id: string, name: string): Promise<void> {
+  const veil = document.createElement('div')
+  veil.className = 'vault-switching'
+  veil.setAttribute('role', 'status')
+  veil.textContent = `Ouverture de « ${name} »…`
+  const root = document.getElementById('root')
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  root?.setAttribute('inert', '')
+  document.body.appendChild(veil)
+  try {
+    const res = await window.api.switchVault(id)
+    if (!res.success && !res.canceled) notifyApiError('Coffres', new Error(res.error))
+    else if (res.success) notifyVaultsChanged()
+  } catch (err) {
+    notifyApiError('Coffres', err)
+  } finally {
+    // Changement réussi : cette page a déjà disparu. Sinon l'app redevient utilisable.
+    root?.removeAttribute('inert')
+    veil.remove()
+  }
+}
+
+// Ouvre un coffre de la liste
+export async function switchToVault(vault: VaultInfo): Promise<void> {
   if (vault.active && vault.exists) return
   if (!vault.exists) {
     notifyApiError('Coffres', new Error(`Dossier introuvable : ${vault.path}`))
     return
   }
-  if (ask) {
-    const ok = await askConfirm({
-      title: `Ouvrir le coffre « ${vault.name} » ?`,
-      message:
-        'NOTE-APP va redémarrer sur ce coffre. Les notes du coffre actuel restent où elles sont.',
-      confirmLabel: 'Ouvrir et redémarrer'
-    })
-    if (!ok) return
-  }
-  try {
-    const res = await window.api.switchVault(vault.id)
-    if (!res.success) notifyApiError('Coffres', new Error(res.error))
-  } catch (err) {
-    notifyApiError('Coffres', err)
-  }
+  await openVault(vault.id, vault.name)
 }
 
 // Ajoute un dossier existant choisi dans la fenêtre du système, puis propose de l'ouvrir
@@ -89,10 +99,8 @@ export async function offerToOpen(vault: {
 }): Promise<void> {
   const ok = await askConfirm({
     title: `Ouvrir « ${vault.name} » maintenant ?`,
-    message: `Le coffre est enregistré (${vault.path}). NOTE-APP va redémarrer dessus.`,
-    confirmLabel: 'Ouvrir et redémarrer'
+    message: `Le coffre est enregistré (${vault.path}).`,
+    confirmLabel: 'Ouvrir'
   })
-  if (!ok) return
-  const res = await window.api.switchVault(vault.id)
-  if (!res.success) notifyApiError('Coffres', new Error(res.error))
+  if (ok) await openVault(vault.id, vault.name)
 }

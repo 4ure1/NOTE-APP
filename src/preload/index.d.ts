@@ -40,6 +40,10 @@ interface CustomAPI {
   renameNote: (oldPath: string, newName: string) => Promise<string | null>
   moveItem: (sourceRelativePath: string, targetFolderRelativePath: string) => Promise<string | null>
   readNote: (relativePath: string) => Promise<string>
+  /** Contenu d'une autre note HTML, sans changer la version suivie par l'éditeur. */
+  peekNote: (
+    relativePath: string
+  ) => Promise<{ success: true; content: string } | { success: false; error: string }>
   // Sans force, refuse d'écraser une note modifiée, supprimée ou jamais lue (code EXTERNAL_CHANGE)
   writeNote: (
     relativePath: string,
@@ -73,8 +77,8 @@ interface CustomAPI {
   >
   finishAppSetup: (
     notesDir?: string
-  ) => Promise<{ success: true; relaunching: boolean } | { success: false; error: string }>
-  // Coffres-forts (changer de coffre relance l'app ; retirer ne supprime aucun fichier)
+  ) => Promise<{ success: true } | { success: false; error: string; canceled?: boolean }>
+  // Coffres-forts (changer de coffre recharge l'interface ; retirer ne supprime aucun fichier)
   listVaults: () => Promise<
     | {
         success: true
@@ -100,7 +104,7 @@ interface CustomAPI {
   >
   switchVault: (
     id: string
-  ) => Promise<{ success: true; relaunching: boolean } | { success: false; error: string }>
+  ) => Promise<{ success: true } | { success: false; error: string; canceled?: boolean }>
   removeVault: (id: string) => Promise<{ success: true } | { success: false; error: string }>
   renameVault: (
     id: string,
@@ -201,7 +205,17 @@ interface CustomAPI {
     content: string
     htmlRendered?: string
     defaultFileName?: string
-  }) => Promise<{ success: boolean; filePath?: string; error?: string }>
+    notePath?: string
+    extraCss?: string
+  }) => Promise<{
+    success: boolean
+    filePath?: string
+    error?: string
+    /** Fichiers demandés par la note et non trouvés (export HTML). */
+    missing?: string[]
+    /** Images prises sur internet, restées des liens (export HTML). */
+    remoteImages?: number
+  }>
   prepareRenameOrMove: (
     oldRelativePath: string,
     newTarget: string,

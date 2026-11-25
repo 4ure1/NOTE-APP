@@ -1,6 +1,6 @@
 import React, { useId, useState } from 'react'
 import Modal from './Modal'
-import { highlightAllCodeBlocksInHtml } from '../utils/codeHighlighter'
+import { describeExportGaps, exportCopyOf, exportExtraCss } from '../utils/exportCopy'
 import { PdfIcon, DocIcon, GlobeIcon, ShareIcon, XIcon } from './Icons'
 
 interface ExportModalProps {
@@ -17,7 +17,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onClose,
   noteTitle,
   content,
-  htmlRendered
+  htmlRendered,
+  currentFilePath
 }) => {
   const [selectedFormat, setSelectedFormat] = useState<'pdf' | 'docx' | 'html'>('pdf')
   const [title, setTitle] = useState(noteTitle || 'Ma Note')
@@ -44,15 +45,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           // Les couleurs du code ne sont qu'affichées dans l'aperçu : écrites ici, dans l'export seulement
           htmlRendered:
             htmlRendered && selectedFormat !== 'docx'
-              ? highlightAllCodeBlocksInHtml(htmlRendered, { fill: true }).newHtml
-              : htmlRendered || content
+              ? await exportCopyOf(htmlRendered, selectedFormat)
+              : htmlRendered || content,
+          notePath: currentFilePath,
+          extraCss: exportExtraCss()
         })
 
         if (res.success && res.filePath) {
-          setExportMessage({ text: `Exporté avec succès : ${res.filePath}` })
-          setTimeout(() => {
-            onClose()
-          }, 1800)
+          const gaps = describeExportGaps(res)
+          setExportMessage({
+            text: `Exporté avec succès : ${res.filePath}` + (gaps ? `. À savoir : ${gaps}.` : '')
+          })
+          setTimeout(
+            () => {
+              onClose()
+            },
+            gaps ? 6000 : 1800
+          )
         } else if (res.error && res.error !== "Annulé par l'utilisateur") {
           setExportMessage({ text: `Erreur : ${res.error}`, error: true })
         }
@@ -81,9 +90,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     },
     {
       id: 'html',
-      name: 'Page Web autonome (.html)',
+      name: 'Page à partager (.html)',
       icon: <GlobeIcon size={20} />,
-      desc: 'Fichier web 100% autonome avec CSS embarqué, idéal à partager par email ou héberger sans dépendances.',
+      desc: 'Un seul fichier avec tout dedans (style, images, formules), qui s’adapte à l’écran : à envoyer sur un téléphone ou par e-mail.',
       badge: 'Léger'
     }
   ] as const

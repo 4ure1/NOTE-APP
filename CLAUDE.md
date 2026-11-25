@@ -50,10 +50,15 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
 - `src/shared/` : logique pure partagée (liens, plan, annotations PDF). Les fichiers `renderer/src/utils/*.ts`
   d'une seule ligne ne font que la réexporter : modifier `src/shared/`.
 - Dossier de notes : `src/main/notesDir.ts` (`NOTE_APP_NOTES_DIR`, sinon le dossier choisi au premier lancement,
-  sinon `~/Notes`), résolu une fois dans `NOTES_DIR` (`src/main/index.ts`). Tout le main en dérive. Le choix et
+  sinon `~/Notes`) dans `NOTES_DIR` (`src/main/index.ts`), changé seulement par `setNotesDir`. Tout le main en dérive. Le choix et
   la visite vue sont dans `<userData>/app-setup.json` (hors des notes) ; `finish-app-setup` n'accepte que le
-  dossier rendu par `choose-notes-folder` (ou l'actuel, ou `~/Notes`) et relance l'app s'il change. En mode test
+  dossier rendu par `choose-notes-folder` (ou l'actuel, ou `~/Notes`). En mode test
   (variable définie), le choix est désactivé et le titre porte `[TEST-VAULT]`.
+- Changement de coffre sans relancer : `switchNotesDir` (étapes dans `src/main/vaultSwitch.ts`) : saisie écrite, demandes
+  de l'interface refusées (`vaultSwitching`, dans l'enveloppe `ipcMain`), page blanche, puis dossier changé et interface
+  rechargée ; retour à l'ancien coffre si ça échoue. Un handler qui attend (`await`) garde `NOTES_DIR` dans une constante ;
+  un état en mémoire du main doit être lié à son dossier (`undoManagerFor`, plans de renommage). Notes ouvertes et
+  dossiers dépliés par coffre : `src/shared/vaultSession.ts`.
 - Données à l'exécution, toutes dans le dossier de notes : `.trash/`, `.history/`, `.snippets/snippets.json`,
   `.templates/`, `.recovery/` (temporaires orphelins récupérés au démarrage), `.theme/notes.css` (copie de
   `theme.css` réécrite au démarrage si elle diffère), `.config.json`.
@@ -184,6 +189,22 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   flèche part du haut (`makeTopRoom`), barre de carte jamais sur un point de bord (`placeBar`).
   Poignées de taille : coin bas-droit d'une carte (largeur + `min-height`), coin bas-droit du canvas (hauteur, et
   largeur jusqu'à la pleine largeur). Cartes d'une rangée `.nodes` (flex) : poignée de taille dans `blockDrag.ts`.
+- Barre d'insertion (notes HTML) : `components/InsertBar.tsx` (ruban, rail ou panneau, choix dans Paramètres › Éditeur,
+  état dans `utils/insertBar.ts`), autour de `CodeWorkspace` et de l'iframe plein écran (`InsertFrame` : même place dans
+  l'arbre, l'aperçu n'est pas rechargé). Ctrl+Maj+A (`toggle-insert-bar`) l'affiche, plein écran compris. Les éléments
+  (`src/shared/insertItems.ts`) renvoient à des préfixes de snippets. Elle envoie `NF_INSERT` / `NF_INSERT_DRAG` à
+  l'aperçu (`createPreviewInsert`, `src/shared/previewInsert.ts`) : une seule étape d'annulation (`undoPaused`).
+  « Mes notes » lit une autre note par `peek-note` (jamais `read-note`, qui changerait l'empreinte suivie) et n'en
+  reprend qu'une copie sans rien d'actif (`src/shared/noteBlocks.ts`).
+- Icônes : SVG en ligne `svg.ico` (`src/shared/noteIcons.ts`). Pendant l'édition, `markIcons` les rend non modifiables et
+  pose un caractère invisible après elles (Chrome ne place pas le curseur après un SVG) ; `cleanPreviewDocument` retire
+  les deux. Au collage, seules les `svg.ico` sont gardées, tracés nettoyés. Dans un canvas : `.node.icon`.
+- Téléphone : règles en fin de `theme.css` (après `PHONE_MARKER`, écrans tactiles étroits seulement, jamais l'aperçu).
+  L'export HTML et « Partager en un seul fichier HTML » mettent tout dans une copie : images et CSS locaux
+  (`src/main/embedAssets.ts`, dossier de notes seulement), formules dessinées (`utils/exportMath.ts`), couleurs et police
+  des Paramètres, thème (`src/shared/standaloneHtml.ts`) ; les
+  canvas y sont réduits à l'écran par `--cw` (`markCanvasWidths`, sans JavaScript). Une
+  note envoyée telle quelle n'a pas son thème (lien vers `.theme/notes.css`).
 - Alignement souple : `createSnapping` (`src/shared/snapping.ts`, calcul pur) accroche à 6 px d'écran (Alt l'ignore) ;
   option `snapping` de `installCanvasEditor` (déplacement, taille, sélection de cartes, rangement) et de
   `installBlockDrag` (poignée de largeur des blocs et des images en %, cartes en rangée, « Égaliser »).

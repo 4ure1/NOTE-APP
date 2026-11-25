@@ -1,5 +1,15 @@
 /*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Licence MIT. */
-import { app, shell, BrowserWindow, ipcMain, session, dialog, protocol, net, Menu } from 'electron'
+import {
+  app,
+  shell,
+  BrowserWindow,
+  ipcMain as electronIpcMain,
+  session,
+  dialog,
+  protocol,
+  net,
+  Menu
+} from 'electron'
 import path, { join } from 'path'
 import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -20,6 +30,9 @@ import { expandTemplate, NoteTemplate, TemplateContext } from '../shared/session
 import { PdfAnnotation } from '../shared/pdfAnnotations'
 import { APP_NAME, AUTHOR, AUTHOR_GITHUB, COPYRIGHT } from '../shared/credits'
 import { buildNewHtmlNote } from '../shared/newNoteTemplate'
+import { PHONE_MARKER } from '../shared/standaloneHtml'
+import { embedLocalAssets } from './embedAssets'
+import { runVaultSwitch, type VaultSwitchResult } from './vaultSwitch'
 import { matchShortcut, sanitizeRemoteCombos, type RemoteCombo } from '../shared/shortcuts'
 import { isPdfUrl } from '../shared/pdfLink'
 import {
@@ -33,7 +46,7 @@ import {
 } from './navigationGuard'
 import { exportToHtml, exportToPdf, exportToDocx, ExportNoteParams } from './exportNote'
 import { runAgentLoop, checkOllamaModelAvailable } from './agent/ollamaAgent'
-import { globalUndoManager } from './agent/undoManager'
+import { undoManagerFor } from './agent/undoManager'
 import { AgentRunParams } from './agent/types'
 import {
   NOTES_DIR_ENV,
@@ -75,7 +88,7 @@ import bundledThemeCss from '../renderer/src/assets/theme.css?raw'
 // Réglages de l'app hors du dossier de notes (userData) : dossier choisi au premier lancement, visite vue
 const APP_SETUP_FILE = join(app.getPath('userData'), APP_SETUP_FILE_NAME)
 // Dossier de notes : NOTE_APP_NOTES_DIR si défini (ex. ./test-vault via `npm run dev:safe`), sinon le dossier
-// choisi au premier lancement, sinon ~/Notes. Résolu une fois : en changer relance l'app.
+// choisi au premier lancement, sinon ~/Notes. Ne change que par switchNotesDir (changement de coffre).
 const NOTES_DIR_FROM_ENV = !!process.env[NOTES_DIR_ENV]?.trim()
 // Coffres : liste et coffre actif dans app-setup.json (l'ancien notesDir y est repris au premier passage)
 function loadVaults(persist: boolean): VaultState {
@@ -111,16 +124,41 @@ const STARTUP_RESOLUTION = resolveVaultNotesDir(
     }
   }
 )
-const NOTES_DIR = STARTUP_RESOLUTION.notesDir
+let NOTES_DIR = STARTUP_RESOLUTION.notesDir
+let TRASH_DIR: string
+let CONFIG_FILE: string
+let SNIPPETS_DIR: string
+let SNIPPETS_FILE: string
+let TEMPLATES_DIR: string
+// Seul endroit où le dossier de notes change : tout ce qui en dérive change avec lui. Une opération qui attend
+// (await) doit garder le NOTES_DIR de son début dans une constante.
+function setNotesDir(dir: string): void {
+  NOTES_DIR = dir
+  TRASH_DIR = join(dir, '.trash')
+  CONFIG_FILE = join(dir, '.config.json')
+  SNIPPETS_DIR = join(dir, '.snippets')
+  SNIPPETS_FILE = join(SNIPPETS_DIR, 'snippets.json')
+  TEMPLATES_DIR = join(dir, '.templates')
+}
+setNotesDir(NOTES_DIR)
 // Coffre actif introuvable : l'app tourne sur ~/Notes et l'interface affiche l'écran de choix
-const ACTIVE_VAULT_MISSING = STARTUP_RESOLUTION.missing
+let activeVaultMissing = STARTUP_RESOLUTION.missing
 const DEFAULT_NOTES_DIR = join(os.homedir(), 'Notes')
-if (ACTIVE_VAULT_MISSING) console.warn(`[Vaults] coffre actif introuvable : ${STARTUP_VAULT?.path}`)
+if (activeVaultMissing) console.warn(`[Vaults] coffre actif introuvable : ${STARTUP_VAULT?.path}`)
 console.log(`[Notes] dossier actif : ${NOTES_DIR}`)
-const TRASH_DIR = join(NOTES_DIR, '.trash')
-const CONFIG_FILE = join(NOTES_DIR, '.config.json')
 let currentActiveFolderRel = ''
 let globalMainWindow: BrowserWindow | null = null
+
+// Pendant un changement de coffre, toute demande de l'interface est refusée : celles de l'ancienne page
+// ne doivent jamais s'appliquer au nouveau coffre
+let vaultSwitching = false
+const ipcMain: Pick<Electron.IpcMain, 'handle'> = {
+  handle: (channel, listener) =>
+    electronIpcMain.handle(channel, (event, ...args) => {
+      if (vaultSwitching) throw new Error('Changement de coffre en cours.')
+      return listener(event, ...args)
+    })
+}
 
 // Fermeture : le renderer signale une saisie non encore enregistrée et répond à 'before-close'
 interface CloseFlushResult {
@@ -145,6 +183,14 @@ function askRendererToFlush(win: BrowserWindow): Promise<CloseFlushResult> {
     }
     win.webContents.send('before-close')
   })
+}
+
+// Saisie en attente écrite avant de fermer ou de changer de coffre
+async function flushOpenNote(win: BrowserWindow): Promise<CloseFlushResult> {
+  if (win.webContents.isCrashed()) return { success: true }
+  const result = await askRendererToFlush(win)
+  // Fenêtre bloquée mais rien à écrire : inutile de demander
+  return !result.success && !rendererHasUnsavedChanges ? { success: true } : result
 }
 
 // Chemin absolu d'un élément du dossier de notes reçu du renderer (refuse toute sortie du dossier)
@@ -1281,8 +1327,9 @@ function createWindow(): void {
     })
   }
 
-  // Ouverture agrandie : l'app occupe tout l'écran sauf la barre des tâches
-  mainWindow.on('ready-to-show', () => {
+  // Ouverture agrandie : l'app occupe tout l'écran sauf la barre des tâches. Une seule fois : l'événement
+  // revient quand l'interface est rechargée (changement de coffre)
+  mainWindow.once('ready-to-show', () => {
     mainWindow.maximize()
     mainWindow.show()
   })
@@ -1352,8 +1399,25 @@ function createWindow(): void {
       console.error('File watcher error:', err)
     }
   }
+  const stopWatcher = (): void => {
+    if (debounceTimeout) clearTimeout(debounceTimeout)
+    debounceTimeout = null
+    if (!fileWatcher) return
+    try {
+      fileWatcher.close()
+    } catch (err) {
+      console.error('[Main]', err)
+    }
+    fileWatcher = null
+  }
 
   startWatcher()
+  notesWatcher = { start: startWatcher, stop: stopWatcher }
+
+  // Changement de coffre : une page (ou le JS d'une note) ne peut pas retenir l'interface
+  mainWindow.webContents.on('will-prevent-unload', (event) => {
+    if (vaultSwitching) event.preventDefault()
+  })
 
   // Quand l'application reprend le focus (ex: après une suppression dans l'Explorateur Windows)
   mainWindow.on('focus', () => {
@@ -1369,12 +1433,7 @@ function createWindow(): void {
   const flushThenClose = async (): Promise<void> => {
     if (closeInProgress) return
     closeInProgress = true
-    let result: CloseFlushResult = { success: true }
-    if (!mainWindow.webContents.isCrashed()) {
-      result = await askRendererToFlush(mainWindow)
-      // Fenêtre bloquée mais rien à écrire : inutile de demander
-      if (!result.success && !rendererHasUnsavedChanges) result = { success: true }
-    }
+    const result = await flushOpenNote(mainWindow)
     closeInProgress = false
     if (mainWindow.isDestroyed()) return
     if (!result.success) {
@@ -1416,20 +1475,14 @@ function createWindow(): void {
     if (globalMainWindow === mainWindow) {
       globalMainWindow = null
     }
-    if (fileWatcher) {
-      try {
-        fileWatcher.close()
-      } catch (_) {
-        console.error('[Main]', _)
-      }
-      fileWatcher = null
-    }
+    stopWatcher()
   })
 
   // Intercepter les téléchargements (HTML, PDF, images...) pour les placer dans le dossier actif
   const handleDownload = (_event: any, item: Electron.DownloadItem) => {
     ensureDir(NOTES_DIR)
-    let targetDir = NOTES_DIR
+    const notesDir = NOTES_DIR
+    let targetDir = notesDir
     try {
       targetDir = activeTargetDir()
     } catch (err) {
@@ -1457,8 +1510,9 @@ function createWindow(): void {
     item.once('done', (_e, state) => {
       console.log('[Download] Fichier terminé, state:', state, 'path:', finalPath)
       if (state === 'completed') {
-        if (!mainWindow.isDestroyed()) {
-          const rel = path.relative(NOTES_DIR, finalPath).replace(/\\/g, '/')
+        // Coffre changé entre-temps : le fichier est bien dans l'ancien, rien à afficher
+        if (!mainWindow.isDestroyed() && notesDir === NOTES_DIR) {
+          const rel = path.relative(notesDir, finalPath).replace(/\\/g, '/')
           mainWindow.webContents.send('notes-updated')
           mainWindow.webContents.send('download-completed', rel, path.basename(finalPath))
         }
@@ -1481,6 +1535,7 @@ function createWindow(): void {
       try {
         ensureDir(NOTES_DIR)
         assertWebUrl(pdfUrl)
+        const notesDir = NOTES_DIR
         const targetDir = activeTargetDir()
         const res = await safeFetch(pdfUrl, { headers: { 'User-Agent': CHROME_UA } })
         if (!res.ok) {
@@ -1506,8 +1561,8 @@ function createWindow(): void {
         }
         writeFileAtomic(destPath, buf)
         console.log('[Download-pdf] PDF sauvegardé:', destPath)
-        if (!mainWindow.isDestroyed()) {
-          const rel = path.relative(NOTES_DIR, destPath).replace(/\\/g, '/')
+        if (!mainWindow.isDestroyed() && notesDir === NOTES_DIR) {
+          const rel = path.relative(notesDir, destPath).replace(/\\/g, '/')
           mainWindow.webContents.send('notes-updated')
           mainWindow.webContents.send('download-completed', rel, fname)
         }
@@ -1676,12 +1731,15 @@ function createWindow(): void {
     console.log(`[Renderer ${levelStr}]`, message)
   })
 
+  loadInterface(mainWindow).catch((err) => console.error('MAIN: loadInterface', err))
+}
+
+function loadInterface(win: BrowserWindow): Promise<void> {
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     console.log('MAIN: loading URL', process.env['ELECTRON_RENDERER_URL'])
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    return win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   }
+  return win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
 function ensureDir(dir: string): void {
@@ -1847,11 +1905,10 @@ ipcMain.handle('choose-notes-folder', async (event) => {
   return { success: true, path: check.path }
 })
 
-ipcMain.handle('finish-app-setup', (_event, requestedDir: unknown) => {
+ipcMain.handle('finish-app-setup', async (_event, requestedDir: unknown) => {
   try {
     const setup = readAppSetup(APP_SETUP_FILE)
     setup.onboardingDone = true
-    let relaunch = false
     if (typeof requestedDir === 'string' && requestedDir.trim() && !NOTES_DIR_FROM_ENV) {
       const target = path.resolve(requestedDir.trim())
       const same = (a: string, b: string): boolean => path.relative(a, b) === ''
@@ -1868,27 +1925,21 @@ ipcMain.handle('finish-app-setup', (_event, requestedDir: unknown) => {
       }
       const check = validateNotesFolder(target)
       if (!check.ok) return { success: false, error: check.error }
-      if (!same(check.path, NOTES_DIR) || ACTIVE_VAULT_MISSING) {
-        fs.mkdirSync(check.path, { recursive: true })
-        relaunch = true
-      }
       // Le dossier choisi devient (ou reste) le coffre actif
       const state = loadVaultState(setup, os.homedir(), () => randomUUID())
       const added = addVault(state.vaults, check.path, () => randomUUID())
-      setup.onboardingDone = true
+      if (!same(check.path, NOTES_DIR) || activeVaultMissing) {
+        // Visite vue, même si le changement de dossier n'aboutit pas
+        writeAppSetup(APP_SETUP_FILE, setup)
+        return await switchNotesDir(check.path, () =>
+          saveVaults(setup, added.vaults, added.vault.id)
+        )
+      }
       saveVaults(setup, added.vaults, added.vault.id)
     } else {
       writeAppSetup(APP_SETUP_FILE, setup)
     }
-    if (relaunch) {
-      // Le dossier de notes est résolu au démarrage : relance (la fermeture enregistre la saisie en attente)
-      console.log('[AppSetup] nouveau dossier de notes, relance')
-      setTimeout(() => {
-        app.relaunch()
-        app.quit()
-      }, 400)
-    }
-    return { success: true, relaunching: relaunch }
+    return { success: true }
   } catch (err) {
     console.error('[AppSetup]', err)
     return { success: false, error: err instanceof Error ? err.message : String(err) }
@@ -1897,8 +1948,8 @@ ipcMain.handle('finish-app-setup', (_event, requestedDir: unknown) => {
 
 // --- Coffres-forts : plusieurs dossiers de notes enregistrés (app-setup.json, hors des notes) ---
 // Seuls sont acceptés les dossiers rendus par la fenêtre de sélection du main (pickedVaultFolder) ou déjà
-// présents dans la liste (désignés par leur id). Retirer un coffre ne touche à aucun fichier. Changer de
-// coffre relance l'app (NOTES_DIR est résolu au démarrage). En mode test, tout est en lecture seule.
+// présents dans la liste (désignés par leur id). Retirer un coffre ne touche à aucun fichier. En mode test,
+// tout est en lecture seule.
 let pickedVaultFolder: { path: string; mode: 'create' | 'open' } | null = null
 const TEST_MODE_VAULT_ERROR = 'Mode test : le dossier est imposé par NOTE_APP_NOTES_DIR.'
 
@@ -1910,13 +1961,75 @@ function vaultFolderExists(p: string): boolean {
   }
 }
 
-function scheduleRelaunch(reason: string): void {
-  console.log(`[Vaults] ${reason}, relance`)
-  // La fermeture enregistre la saisie en attente (before-close)
-  setTimeout(() => {
-    app.relaunch()
-    app.quit()
-  }, 400)
+let notesWatcher: { start: () => void; stop: () => void } | null = null
+
+// Ouvre un autre dossier de notes sans relancer l'app (ordre des étapes : vaultSwitch.ts)
+let vaultSwitchRunning = false
+async function switchNotesDir(target: string, persist: () => void): Promise<VaultSwitchResult> {
+  const win = globalMainWindow
+  if (!win || win.isDestroyed()) return { success: false, error: 'Fenêtre indisponible.' }
+  if (vaultSwitchRunning) return { success: false, error: 'Changement de coffre en cours.' }
+  vaultSwitchRunning = true
+  const previous = NOTES_DIR
+  try {
+    ensureDir(target)
+    const result = await runVaultSwitch(previous, target, {
+      flush: () => flushOpenNote(win),
+      confirmLoss: (error) =>
+        dialog.showMessageBoxSync(win, {
+          type: 'warning',
+          title: 'Modifications non enregistrées',
+          message: "Des modifications de la note ouverte n'ont pas pu être enregistrées.",
+          detail: error,
+          buttons: ['Changer sans enregistrer', 'Annuler'],
+          defaultId: 1,
+          cancelId: 1
+        }) === 0,
+      block: () => {
+        vaultSwitching = true
+      },
+      unblock: () => {
+        vaultSwitching = false
+      },
+      blank: () => win.loadURL('about:blank'),
+      stop: () => {
+        // Un agent en cours ne peut plus écrire que dans son coffre de départ (contexte capturé)
+        activeAgentController?.abort()
+        activeAgentController = null
+        notesWatcher?.stop()
+        noteFingerprints.forget(previous)
+      },
+      apply: (dir) => {
+        setNotesDir(dir)
+        currentActiveFolderRel = ''
+        rendererHasUnsavedChanges = false
+        prepareNotesDir()
+        notesWatcher?.start()
+      },
+      persist: () => {
+        persist()
+        activeVaultMissing = false
+      },
+      load: () => loadInterface(win)
+    })
+    console.log(`[Notes] dossier actif : ${NOTES_DIR}`)
+    if (!result.success && result.reloaded && !win.isDestroyed()) {
+      // La page qui a demandé le changement n'existe plus : l'erreur est montrée ici
+      void dialog.showMessageBox(win, {
+        type: 'error',
+        title: 'Coffres',
+        message: 'Le coffre n’a pas pu être ouvert.',
+        detail: result.error
+      })
+    }
+    return result
+  } catch (err) {
+    console.error('[Vaults]', err)
+    return { success: false, error: err instanceof Error ? err.message : String(err) }
+  } finally {
+    vaultSwitching = false
+    vaultSwitchRunning = false
+  }
 }
 
 function isMainSender(event: Electron.IpcMainInvokeEvent): boolean {
@@ -1948,7 +2061,7 @@ ipcMain.handle('list-vaults', () => {
     return {
       success: true,
       fromEnv: false,
-      activeMissing: ACTIVE_VAULT_MISSING,
+      activeMissing: activeVaultMissing,
       activeVaultId: state.active.id,
       vaults: state.vaults.map((v) => ({
         ...v,
@@ -2054,7 +2167,7 @@ ipcMain.handle('add-vault', (event, request: unknown) => {
   }
 })
 
-ipcMain.handle('switch-vault', (event, id: unknown) => {
+ipcMain.handle('switch-vault', async (event, id: unknown) => {
   try {
     if (NOTES_DIR_FROM_ENV) return { success: false, error: TEST_MODE_VAULT_ERROR }
     if (!isMainSender(event)) return { success: false, error: 'Fenêtre indisponible.' }
@@ -2068,13 +2181,13 @@ ipcMain.handle('switch-vault', (event, id: unknown) => {
     if (!isDefault && !vaultFolderExists(check.path)) {
       return { success: false, error: `Dossier introuvable : ${check.path}` }
     }
-    if (vault.id === state.active.id && !ACTIVE_VAULT_MISSING) {
-      return { success: true, relaunching: false }
+    if (vault.id === state.active.id && !activeVaultMissing) return { success: true }
+    const persist = (): void => saveVaults(setup, state.vaults, vault.id)
+    if (!activeVaultMissing && path.relative(check.path, NOTES_DIR) === '') {
+      persist()
+      return { success: true }
     }
-    saveVaults(setup, state.vaults, vault.id)
-    const relaunching = ACTIVE_VAULT_MISSING || path.relative(check.path, NOTES_DIR) !== ''
-    if (relaunching) scheduleRelaunch(`coffre « ${vault.name} »`)
-    return { success: true, relaunching }
+    return await switchNotesDir(check.path, persist)
   } catch (err) {
     console.error('[Vaults]', err)
     return { success: false, error: err instanceof Error ? err.message : String(err) }
@@ -2091,7 +2204,7 @@ ipcMain.handle('remove-vault', (event, id: unknown) => {
     const state = loadVaultState(setup, os.homedir(), () => randomUUID())
     const vault = findVaultById(state.vaults, id)
     if (!vault) return { success: false, error: 'Coffre inconnu.' }
-    if (vault.id === state.active.id && !ACTIVE_VAULT_MISSING) {
+    if (vault.id === state.active.id && !activeVaultMissing) {
       return { success: false, error: 'Ouvre d’abord un autre coffre pour retirer celui-ci.' }
     }
     const remaining = removeVault(state.vaults, vault.id)
@@ -2210,6 +2323,19 @@ ipcMain.handle('read-note', (_event, relativePath: string) => {
     return bytes.toString('utf-8')
   }
   return ''
+})
+
+// Aperçu du contenu d'une autre note (barre d'insertion) : sans empreinte, sinon une modification externe
+// de la note ouverte passerait inaperçue
+ipcMain.handle('peek-note', (_event, relativePath: string) => {
+  try {
+    const filePath = notePath(relativePath)
+    if (!/\.html?$/i.test(filePath)) return { success: false, error: 'Seules les notes HTML ont des blocs.' }
+    return { success: true, content: fs.readFileSync(filePath, 'utf-8') }
+  } catch (err) {
+    console.error('[Barre d’insertion] Note illisible', err)
+    return { success: false, error: 'Note illisible.' }
+  }
 })
 
 ipcMain.handle(
@@ -2519,9 +2645,6 @@ ipcMain.handle('save-config', (_event, config: Record<string, any>) => {
 })
 
 // Snippets (Obsidian style)
-const SNIPPETS_DIR = join(NOTES_DIR, '.snippets')
-const SNIPPETS_FILE = join(SNIPPETS_DIR, 'snippets.json')
-
 function getDefaultSnippetsData(): any {
   const candidates = [
     join(__dirname, '../defaultSnippets.json'),
@@ -2635,7 +2758,6 @@ ipcMain.handle('save-snippets', (_event, content: string) => {
 // ---------------------------------------------------------------------------
 // Modèles de cours (.templates) & Création de séances
 // ---------------------------------------------------------------------------
-const TEMPLATES_DIR = join(NOTES_DIR, '.templates')
 
 const DEFAULT_COURSE_TEMPLATE_HTML = `<!DOCTYPE html>
 <html lang="fr">
@@ -2964,6 +3086,7 @@ ipcMain.handle('set-active-folder', (_event, folderPath: string) => {
 // Importer des fichiers PDF via dialogue système
 ipcMain.handle('import-pdf-dialog', async (_event, targetFolderRel?: string) => {
   ensureDir(NOTES_DIR)
+  const notesDir = NOTES_DIR
   const targetDir = activeTargetDir(targetFolderRel)
 
   console.log('[import-pdf-dialog] Opening dialog for targetDir:', targetDir)
@@ -2996,7 +3119,7 @@ ipcMain.handle('import-pdf-dialog', async (_event, targetFolderRel?: string) => 
       destPath = join(targetDir, `${base} (${counter})${ext}`)
     }
     copyFileAtomic(srcPath, destPath)
-    const rel = path.relative(NOTES_DIR, destPath).replace(/\\/g, '/')
+    const rel = path.relative(notesDir, destPath).replace(/\\/g, '/')
     importedRelPaths.push(rel)
   }
 
@@ -3141,6 +3264,7 @@ ipcMain.handle('download-pdf-from-url', async (_event, url: string, filename: st
   ensureDir(NOTES_DIR)
   // Refus levés hors du try : le renderer reçoit l'erreur au lieu d'un simple null
   assertWebUrl(url)
+  const notesDir = NOTES_DIR
   const targetDir = activeTargetDir()
   try {
     const res = await safeFetch(url, { headers: { 'User-Agent': CHROME_UA } })
@@ -3157,7 +3281,7 @@ ipcMain.handle('download-pdf-from-url', async (_event, url: string, filename: st
     }
     writeFileAtomic(destPath, buf)
     console.log('[download-pdf-from-url] PDF sauvegardé:', destPath)
-    return path.relative(NOTES_DIR, destPath).replace(/\\/g, '/')
+    return path.relative(notesDir, destPath).replace(/\\/g, '/')
   } catch (err) {
     console.error('[download-pdf-from-url] Erreur:', err)
     return null
@@ -3218,7 +3342,8 @@ ipcMain.handle('agent-run', async (event, params: AgentRunParams) => {
   if (activeAgentController) {
     activeAgentController.abort()
   }
-  activeAgentController = new AbortController()
+  const controller = new AbortController()
+  activeAgentController = controller
 
   const webContents = event.sender || globalMainWindow?.webContents
 
@@ -3232,10 +3357,12 @@ ipcMain.handle('agent-run', async (event, params: AgentRunParams) => {
     console.error('[Main]', err)
   }
 
+  // L'agent garde son coffre de départ, même si on en change pendant qu'il travaille
+  const notesDir = NOTES_DIR
   const context = {
-    notesDir: NOTES_DIR,
+    notesDir,
     mainWindow: globalMainWindow,
-    undoManager: globalUndoManager,
+    undoManager: undoManagerFor(notesDir),
     ollamaApiKey: params.ollamaApiKey || savedApiKey
   }
 
@@ -3244,17 +3371,17 @@ ipcMain.handle('agent-run', async (event, params: AgentRunParams) => {
       params,
       context,
       (step) => {
-        if (webContents && !webContents.isDestroyed()) {
+        if (webContents && !webContents.isDestroyed() && notesDir === NOTES_DIR) {
           webContents.send('agent-step', step)
         }
       },
-      activeAgentController.signal
+      controller.signal
     )
     return { success: true, result }
   } catch (err: any) {
     return { success: false, error: err.message }
   } finally {
-    activeAgentController = null
+    if (activeAgentController === controller) activeAgentController = null
   }
 })
 
@@ -3268,7 +3395,7 @@ ipcMain.handle('agent-cancel', async () => {
 })
 
 ipcMain.handle('agent-undo', async () => {
-  const res = await globalUndoManager.undoLast(NOTES_DIR)
+  const res = await undoManagerFor(NOTES_DIR).undoLast(NOTES_DIR)
   if (globalMainWindow && !globalMainWindow.isDestroyed()) {
     globalMainWindow.webContents.send('notes-updated')
   }
@@ -3299,15 +3426,16 @@ ipcMain.handle(
 )
 
 ipcMain.handle('restore-note-version', async (_event, relativePath: string, versionId: string) => {
+  const notesDir = NOTES_DIR
   const fullPath = notePath(relativePath)
-  const content = await getVersionContent(NOTES_DIR, relativePath, versionId)
+  const content = await getVersionContent(notesDir, relativePath, versionId)
   if (content === null) throw new Error('Version introuvable')
 
   // État actuel conservé dans l'historique avant d'être remplacé (sans le délai de 90 s) : la
   // restauration reste réversible. Si cet instantané échoue, on ne restaure pas.
   if (fs.existsSync(fullPath)) {
     const current = fs.readFileSync(fullPath, 'utf-8')
-    if (!(await ensureSnapshot(NOTES_DIR, relativePath, current))) {
+    if (!(await ensureSnapshot(notesDir, relativePath, current))) {
       throw new Error(
         "Restauration annulée : l'état actuel de la note n'a pas pu être enregistré dans l'historique."
       )
@@ -3317,7 +3445,7 @@ ipcMain.handle('restore-note-version', async (_event, relativePath: string, vers
   writeFileAtomic(fullPath, content, { preserveFormat: true })
   // L'éditeur reçoit ce contenu restauré comme nouvelle base
   noteFingerprints.recordFromDisk(fullPath)
-  await ensureSnapshot(NOTES_DIR, relativePath, content)
+  await ensureSnapshot(notesDir, relativePath, content)
   return content
 })
 
@@ -3346,6 +3474,11 @@ ipcMain.handle('export-note', async (_event, params: ExportNoteParams) => {
   } catch (err) {
     console.error('[Export] Thème personnalisé illisible, thème de l’app utilisé :', err)
   }
+  // Thème personnalisé sans règles « téléphone » : celles de l'app, pour que le fichier s'adapte quand même
+  if (params.format === 'html' && !themeCss.includes(PHONE_MARKER)) {
+    const phone = bundledThemeCss.indexOf(PHONE_MARKER)
+    if (phone !== -1) themeCss += '\n' + bundledThemeCss.slice(phone)
+  }
   // Le lien vers .theme/notes.css n'a pas de sens dans un fichier exporté (thème déjà embarqué)
   params = {
     ...params,
@@ -3359,17 +3492,36 @@ ipcMain.handle('export-note', async (_event, params: ExportNoteParams) => {
     params.defaultFileName ||
     (params.title ? params.title.replace(/[^a-zA-Z0-9_\u00C0-\u017F\s-]/g, '').trim() : 'note')
 
+  // Un seul fichier : images et styles rangés à côté de la note écrits dans la copie
+  const rendered = params.htmlRendered || params.content
+  let html = rendered
+  let missing: string[] = []
+  let remoteImages = 0
+  if (params.format === 'html' && params.htmlRendered && typeof params.notePath === 'string') {
+    try {
+      const embedded = embedLocalAssets(rendered, NOTES_DIR, params.notePath)
+      html = embedded.html
+      missing = embedded.missing
+      remoteImages = embedded.remote
+    } catch (err) {
+      console.error('[Export] Fichiers liés non intégrés', err)
+    }
+  }
+
   if (params.format === 'html') {
-    return await exportToHtml(
+    const res = await exportToHtml(
       params.title,
-      params.htmlRendered || params.content,
+      html,
       themeCss,
-      `${baseFileName}.html`
+      `${baseFileName}.html`,
+      typeof params.extraCss === 'string' ? params.extraCss : ''
     )
+    return { ...res, missing, remoteImages }
   } else if (params.format === 'pdf') {
+    // Pas d'images intégrées : le PDF est chargé par une adresse data:, limitée à 2 Mo par Chromium
     return await exportToPdf(
       params.title,
-      params.htmlRendered || params.content,
+      rendered,
       themeCss,
       `${baseFileName}.pdf`
     )
@@ -3379,6 +3531,23 @@ ipcMain.handle('export-note', async (_event, params: ExportNoteParams) => {
 
   return { success: false, error: 'Format non supporté' }
 })
+
+// Dossier de notes prêt à l'emploi (démarrage et changement de coffre). Temporaires d'écriture laissés par un
+// arrêt brutal : supprimés s'ils sont identiques à l'original, sinon rangés dans .recovery/ (l'original n'est
+// jamais touché)
+function prepareNotesDir(): void {
+  ensureDir(NOTES_DIR)
+  const tempReport = cleanupTempFiles(NOTES_DIR)
+  recoveredTempFiles = tempReport.recovered
+  syncNotesTheme()
+  if (tempReport.removed.length > 0 || tempReport.recovered.length > 0) {
+    console.warn(
+      `[AtomicWrite] ${tempReport.removed.length} temporaire(s) supprimé(s), ` +
+        `${tempReport.recovered.length} rangé(s) dans .recovery :`,
+      tempReport.recovered
+    )
+  }
+}
 
 app.whenReady().then(async () => {
   // Fenêtre « À propos » et métadonnées de l'app (auteur : src/shared/credits.ts)
@@ -3396,22 +3565,10 @@ app.whenReady().then(async () => {
   // Activer la configuration des cookies
   setupCookieSynchronization()
 
-  // Temporaires d'écriture laissés par un arrêt brutal : supprimés s'ils sont identiques à l'original,
-  // sinon rangés dans .recovery/ (l'original n'est jamais touché)
-  ensureDir(NOTES_DIR)
-  const tempReport = cleanupTempFiles(NOTES_DIR)
-  recoveredTempFiles = tempReport.recovered
-  syncNotesTheme()
-  if (tempReport.removed.length > 0 || tempReport.recovered.length > 0) {
-    console.warn(
-      `[AtomicWrite] ${tempReport.removed.length} temporaire(s) supprimé(s), ` +
-        `${tempReport.recovered.length} rangé(s) dans .recovery :`,
-      tempReport.recovered
-    )
-  }
+  prepareNotesDir()
 
   // Gestionnaire de protocole note-pdf://notes/<chemin relatif encodé> : fichiers du dossier de notes uniquement
-  protocol.handle('note-pdf', (request) => {
+  protocol.handle('note-pdf', async (request) => {
     try {
       const url = new URL(request.url)
       if (url.hostname !== 'notes') {
@@ -3420,7 +3577,11 @@ app.whenReady().then(async () => {
       const pathname = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
       const fullPath = notePath(pathname)
       if (fs.existsSync(fullPath)) {
-        return net.fetch(pathToFileURL(fullPath).toString())
+        const file = await net.fetch(pathToFileURL(fullPath).toString())
+        // Jamais gardé en cache : la même adresse désigne un autre fichier dans un autre coffre
+        const headers = new Headers(file.headers)
+        headers.set('Cache-Control', 'no-store')
+        return new Response(file.body, { status: file.status, headers })
       }
     } catch (e) {
       if (e instanceof PathAccessError) {

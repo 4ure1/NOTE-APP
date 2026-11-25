@@ -30,6 +30,13 @@ export interface BlockDragOptions {
 }
 
 export interface BlockDrag {
+  /** Montre où un élément glissé depuis la barre d'insertion serait posé (null : nulle part). */
+  previewDrop(
+    clientX: number,
+    clientY: number,
+    block: Element
+  ): { target: Element; where: 'before' | 'after' | 'inside' } | null
+  clearDrop(): void
   /** Déplace block avant ou après ref, avec l'indentation de ref ; false si impossible. */
   moveBlock(block: Element, ref: Element, where: 'before' | 'after'): boolean
   /** Pose block à côté de target : rangée .duo créée autour, ou .nodes pour deux cartes .node. */
@@ -96,8 +103,19 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     return itemOf(el) || blockOf(el)
   }
 
+  /** Paragraphe qui ne contient qu'une image ou des icônes : se déplace comme un bloc. */
+  function mediaOf(el: Element): Element | null {
+    const p = el.closest('p')
+    if (!p || !p.parentElement || !p.parentElement.matches(FLOW_PARENT)) return null
+    const text = (p.textContent || '').split(String.fromCharCode(8203)).join('')
+    if (p.closest('table, pre, .canvas') || text.trim()) return null
+    return p.querySelector('img, svg.ico') ? p : null
+  }
+
   function blockOf(el: Element | null): Element | null {
     if (!el || !el.closest || isHelper(el)) return null
+    const media = mediaOf(el)
+    if (media) return media
     let block = el.closest(DRAGGABLE)
     // Listes dans un tableau, tableau dans une carte de canvas… : le bloc extérieur qui se déplace
     while (block) {
@@ -956,6 +974,8 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
       ensureUi()
       if (widthFor !== target) {
         hideGrip()
+        const own = blockOf(target)
+        if (own && own.nodeName === 'P') showGrip(own)
         showWidthGrip(target)
       }
       return
@@ -1399,7 +1419,26 @@ export function installBlockDrag(doc: Document, options: BlockDragOptions): Bloc
     })
   }
 
+  function previewDrop(
+    clientX: number,
+    clientY: number,
+    block: Element
+  ): { target: Element; where: 'before' | 'after' | 'inside' } | null {
+    ensureUi()
+    const found = dropTargetAt(clientX, clientY, block)
+    if (!found) {
+      showLine(null, 'after', 'y')
+      return null
+    }
+    // À côté d'une carte : un élément neuf se pose avant ou après, sans créer de rangée
+    const axis = found.side ? 'y' : found.axis
+    showLine(found.target, found.where, axis)
+    return { target: found.target, where: found.where }
+  }
+
   return {
+    previewDrop,
+    clearDrop: () => showLine(null, 'after', 'y'),
     moveBlock,
     placeBeside,
     moveIntoCell,

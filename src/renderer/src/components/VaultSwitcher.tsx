@@ -30,8 +30,8 @@ export function VaultManagerModal({
         </button>
       </div>
       <p className="vault-lead">
-        Chaque coffre est un dossier de notes. Changer de coffre redémarre l’app ; retirer un coffre
-        de la liste ne supprime aucun fichier.
+        Chaque coffre est un dossier de notes. Retirer un coffre de la liste ne supprime aucun
+        fichier.
       </p>
       <VaultManager startCreate={startCreate} />
     </Modal>

@@ -13,17 +13,20 @@ import { noteFingerprints } from './noteFingerprints'
 
 // Plans préparés par le main : le renderer ne renvoie que leur identifiant
 const PLAN_TTL_MS = 10 * 60 * 1000
-const preparedPlans = new Map<string, { plan: RenameOperationPlan; createdAt: number }>()
+const preparedPlans = new Map<
+  string,
+  { plan: RenameOperationPlan; createdAt: number; notesDir: string }
+>()
 const TEXT_EXTENSIONS = ['.html', '.htm', '.md', '.markdown']
 
-function rememberPlan(plan: RenameOperationPlan): RenameOperationPlan {
+function rememberPlan(plan: RenameOperationPlan, notesDir: string): RenameOperationPlan {
   const now = Date.now()
   for (const [id, entry] of preparedPlans) {
     if (now - entry.createdAt > PLAN_TTL_MS) preparedPlans.delete(id)
   }
   const planId = `plan_${now}_${Math.random().toString(36).slice(2, 10)}`
   const stored = { ...plan, planId }
-  preparedPlans.set(planId, { plan: stored, createdAt: now })
+  preparedPlans.set(planId, { plan: stored, createdAt: now, notesDir })
   return stored
 }
 
@@ -45,8 +48,8 @@ export interface RenameUndoRecord {
   plan: RenameOperationPlan
 }
 
-// Pile d'annulation en mémoire des opérations de renommage/déplacement
-const undoStack: RenameUndoRecord[] = []
+// Pile d'annulation en mémoire des opérations de renommage/déplacement, avec leur coffre
+const undoStack: (RenameUndoRecord & { notesDir: string })[] = []
 
 function getOperationsDir(notesDir: string): string {
   const opDir = path.join(notesDir, '.history', 'link_operations')
@@ -209,7 +212,7 @@ export function prepareRenameOrMove(
     plan.collisionError = `Un élément nommé "${path.posix.basename(newPath)}" existe déjà à cet emplacement.`
   }
 
-  return rememberPlan(plan)
+  return rememberPlan(plan, notesDir)
 }
 
 /**
@@ -230,7 +233,8 @@ export async function applyRenameOrMove(
   // Seul le plan conservé ici fait foi : chemins et contenus envoyés par le renderer sont ignorés
   const entry = planRef?.planId ? preparedPlans.get(planRef.planId) : undefined
   if (planRef?.planId) preparedPlans.delete(planRef.planId)
-  if (!entry || Date.now() - entry.createdAt > PLAN_TTL_MS) {
+  // Un plan ne vaut que pour le coffre où il a été préparé
+  if (!entry || entry.notesDir !== notesDir || Date.now() - entry.createdAt > PLAN_TTL_MS) {
     return {
       success: false,
       newPath: String(planRef?.newPath ?? ''),
@@ -324,7 +328,7 @@ export async function applyRenameOrMove(
       timestamp: Date.now(),
       plan
     }
-    undoStack.push(record)
+    undoStack.push({ ...record, notesDir })
 
     // Sauvegarde persistée sur disque
     try {
@@ -356,7 +360,7 @@ export async function undoRenameOrMove(
   }
 
   if (operationId) {
-    record = undoStack.find((r) => r.operationId === operationId)
+    record = undoStack.find((r) => r.operationId === operationId && r.notesDir === notesDir)
     if (!record) {
       // Tenter de charger depuis le disque
       const opFile = path.join(getOperationsDir(notesDir), `${operationId}.json`)
@@ -369,7 +373,8 @@ export async function undoRenameOrMove(
       }
     }
   } else {
-    record = undoStack.pop()
+    const last = undoStack.map((r) => r.notesDir).lastIndexOf(notesDir)
+    if (last !== -1) record = undoStack.splice(last, 1)[0]
   }
 
   if (!record) {

@@ -50,6 +50,12 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   { id: 'toggle-zen', label: 'Mode zen', group: 'Affichage', remote: true },
   { id: 'toggle-fullscreen', label: 'Plein écran', group: 'Affichage', remote: true },
   {
+    id: 'toggle-insert-bar',
+    label: 'Afficher ou masquer la barre d’insertion (plein écran compris)',
+    group: 'Affichage',
+    remote: true
+  },
+  {
     id: 'toggle-sidebar',
     label: 'Afficher ou masquer la barre latérale',
     group: 'Affichage',
@@ -114,7 +120,8 @@ export const DEFAULT_SHORTCUTS: ShortcutMapping[] = [
   combo('23', 'send-to-ai', 'j', { ctrl: true, shift: true }),
   combo('24', 'zoom-in', '+', { ctrl: true }),
   combo('25', 'zoom-out', '-', { ctrl: true }),
-  combo('26', 'zoom-reset', '0', { ctrl: true })
+  combo('26', 'zoom-reset', '0', { ctrl: true }),
+  combo('27', 'toggle-insert-bar', 'a', { ctrl: true, shift: true })
 ]
 
 const ACTION_IDS = new Set(SHORTCUT_ACTIONS.map((a) => a.id))

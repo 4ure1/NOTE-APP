@@ -77,6 +77,14 @@ import { extractOutline, OutlineHeading, slugifyHeading } from './utils/outlineE
 import { detectNextSession, SessionSuggestion, NoteTemplate } from './utils/sessionDetector'
 import { RenameOperationPlan } from './utils/linkUpdater'
 import { highlightAllCodeBlocksInHtml } from './utils/codeHighlighter'
+import { describeExportGaps, exportCopyOf, exportExtraCss } from './utils/exportCopy'
+import { InsertFrame } from './components/InsertBar'
+import {
+  closeInsertMenu,
+  setInsertBarFullscreen,
+  toggleInsertBar,
+  useInsertBar
+} from './utils/insertBar'
 import { parsePdfHref, resolveVaultLinkPath } from './utils/pdfLink'
 import { decideNoteSave, shouldConfirmLeavingNote, previewMatchesNote } from './utils/noteSaveGuard'
 import {
@@ -520,10 +528,12 @@ function App() {
   const closeTour = async (notesDir?: string): Promise<void> => {
     setIsTourOpen(false)
     try {
-      // Nouveau dossier de notes : l'app va redémarrer, la saisie en attente est écrite avant
+      // Nouveau dossier de notes : l'interface se recharge dessus, la saisie en attente est écrite avant
       if (notesDir) await flushPendingSave()
       const res = await window.api.finishAppSetup(notesDir)
-      if (!res.success) notifyApiError('Dossier de notes', new Error(res.error))
+      if (!res.success && !res.canceled) {
+        notifyApiError('Dossier de notes', new Error(res.error))
+      }
     } catch (err) {
       notifyApiError('Visite guidée', err)
     }
@@ -631,6 +641,8 @@ function App() {
           JSON.stringify(prev) === JSON.stringify(columns) ? prev : columns
         )
         if (config.workflowStatuses !== undefined) {
+          // Déjà repris : l'ancien stockage local ne doit jamais être recopié dans un autre coffre
+          localStorage.removeItem('note_workflow_statuses')
           const statuses = sanitizeStatuses(config.workflowStatuses, columns)
           setNoteWorkflowStatuses((prev) =>
             JSON.stringify(prev) === JSON.stringify(statuses) ? prev : statuses
@@ -649,6 +661,7 @@ function App() {
           if (Object.keys(statuses).length > 0) {
             window.api
               .saveConfig({ workflowStatuses: statuses })
+              .then(() => localStorage.removeItem('note_workflow_statuses'))
               .catch((err) => notifyApiError('Tableau', err))
           }
         }
@@ -2174,10 +2187,35 @@ function App() {
   }
 
   // État du plein écran du rendu (aperçu immersif sans forcer le plein écran OS Windows)
+  const insertBar = useInsertBar()
+
+  // Fichier autonome (thème compris, adapté au téléphone) : la note elle-même n'est pas modifiée
+  const saveNoteForPhone = async (): Promise<void> => {
+    try {
+      const res = await window.api.exportNote({
+        format: 'html',
+        title: getNoteTitle(),
+        content: fileContent,
+        htmlRendered: await exportCopyOf(fileContent, 'html'),
+        notePath: currentFile || undefined,
+        extraCss: exportExtraCss()
+      })
+      if (res.success) {
+        const gaps = describeExportGaps(res)
+        showClaudeToast(gaps ? `Fichier prêt. À savoir : ${gaps}` : 'Fichier prêt à partager')
+      } else if (res.error && res.error !== "Annulé par l'utilisateur") {
+        throw new Error(res.error)
+      }
+    } catch (err) {
+      notifyApiError('Fichier à partager', err)
+    }
+  }
   const [isRenderFullscreen, setIsRenderFullscreen] = useState(false)
   const isRenderFullscreenRef = useRef(false)
   useEffect(() => {
     isRenderFullscreenRef.current = isRenderFullscreen
+    // Barre d'insertion : toujours masquée en entrant, le raccourci l'appelle
+    setInsertBarFullscreen(false)
   }, [isRenderFullscreen])
 
   // Panneau IA spécifique au mode plein écran (fermé par défaut pour que le rendu soit 100% plein écran sans se rétracter !)
@@ -2258,6 +2296,12 @@ function App() {
     const handleKeyDownCapture = (e: KeyboardEvent) => {
       // Échap : sort du plein écran immédiatement, priorité absolue !
       if (e.key === 'Escape' || e.keyCode === 27) {
+        // Menu de la barre d'insertion : il se ferme d'abord
+        if (closeInsertMenu()) {
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
         if (isRenderFullscreenRef.current) {
           e.preventDefault()
           e.stopPropagation()
@@ -2403,6 +2447,7 @@ function App() {
   // Écouter directement les événements matériels globaux d'Electron (before-input-event)
   useEffect(() => {
     const unsubEscape = window.api?.onEscapePressed?.(() => {
+      if (closeInsertMenu()) return
       if (isRenderFullscreenRef.current) {
         if (currentFile) {
           if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {
@@ -2756,6 +2801,9 @@ function App() {
         break
       case 'toggle-fullscreen':
         handleToggleRenderFullscreen()
+        break
+      case 'toggle-insert-bar':
+        if (isHtml) toggleInsertBar(isRenderFullscreenRef.current)
         break
       case 'toggle-sidebar':
         setIsSidebarCollapsed((prev) => !prev)
@@ -4698,6 +4746,9 @@ function App() {
                             }}
                             isOutlineOpen={isOutlineOpen}
                             onToggleOutline={handleToggleOutline}
+                            onSaveForPhone={isHtml ? () => void saveNoteForPhone() : undefined}
+                            isInsertBarOpen={insertBar.open}
+                            onToggleInsertBar={isHtml ? () => toggleInsertBar(false) : undefined}
                           />
 
                           {isHtml ? (
@@ -4719,6 +4770,7 @@ function App() {
                                   : undefined
                               }
                               isHtmlFullscreen={isRenderFullscreen}
+                              allNotes={files}
                               onToggleHtmlFullscreen={handleToggleRenderFullscreen}
                               zoomLevel={zoomLevel}
                               isZenMode={isZenMode}
@@ -6302,6 +6354,16 @@ function App() {
               onRetry={() => void retryLoadOpenNote()}
             />
           ) : isHtml ? (
+            <InsertFrame
+              open={insertBar.fullscreenOpen}
+              layout={insertBar.layout}
+              getFrame={() => fullscreenHtmlIframeRef.current}
+              onHide={() => setInsertBarFullscreen(false)}
+              snippets={snippets}
+              notes={files}
+              currentFile={currentFile || ''}
+              currentContent={fileContent}
+            >
             <iframe
               ref={fullscreenHtmlIframeRef}
               title="Fullscreen HTML Preview"
@@ -6360,6 +6422,7 @@ function App() {
                 pointerEvents: isResizing ? 'none' : 'auto'
               }}
             />
+            </InsertFrame>
           ) : (
             <div
               ref={fullscreenMarkdownRef}

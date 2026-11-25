@@ -543,7 +543,7 @@ function FolderScene(props: {
       )}
       {error && <div className="wt-error">{error}</div>}
       {willMove && (
-        <div className="wt-note">L’app redémarrera sur ce dossier à la fin de la visite.</div>
+        <div className="wt-note">L’app ouvrira ce dossier à la fin de la visite.</div>
       )}
     </div>
   )

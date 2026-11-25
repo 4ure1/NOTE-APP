@@ -3,6 +3,12 @@ import { askConfirm } from './ConfirmDialog'
 import Modal from './Modal'
 import VaultManager from './VaultManager'
 import { APP_THEMES } from '../../../shared/appThemes'
+import {
+  INSERT_BAR_LAYOUTS,
+  setInsertBarLayout,
+  setInsertBarOpen,
+  useInsertBar
+} from '../utils/insertBar'
 import { savedAppThemeId, savedNoteFontId, setAppTheme, setNoteFont } from '../utils/appTheme'
 import { NOTE_FONTS } from '../../../shared/noteFonts'
 import { Snippet } from '../types/snippets'
@@ -347,6 +353,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [appThemeId, setAppThemeId] = useState(savedAppThemeId)
   const [noteFontId, setNoteFontId] = useState(savedNoteFontId)
+  const insertBar = useInsertBar()
+  const insertBarKey = shortcuts.find((m) => m.actionId === 'toggle-insert-bar' && m.key)
+  const insertBarShortcut = insertBarKey
+    ? formatShortcutLabel(insertBarKey)
+    : 'le raccourci que vous lui donnez'
 
   // Échap ferme (sauf pendant l'enregistrement d'un raccourci : la capture de la touche l'intercepte avant)
   const handleDismiss = (): void => {
@@ -637,6 +648,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   )}
                   {row(
+                    'Barre d’insertion',
+                    `Textes, tableaux, cartes, images et icônes à placer dans une note HTML. En plein écran, elle s’affiche avec ${insertBarShortcut}.`,
+                    <div className="st-seg" role="group" aria-label="Barre d’insertion">
+                      {INSERT_BAR_LAYOUTS.map((l) => (
+                        <button
+                          key={l.id}
+                          aria-pressed={insertBar.open && insertBar.layout === l.id}
+                          onClick={() => {
+                            setInsertBarLayout(l.id)
+                            setInsertBarOpen(true)
+                          }}
+                        >
+                          {l.label}
+                        </button>
+                      ))}
+                      <button
+                        aria-pressed={!insertBar.open}
+                        onClick={() => setInsertBarOpen(false)}
+                      >
+                        Masquée
+                      </button>
+                    </div>
+                  )}
+                  {row(
                     'Raccourcis clavier',
                     `${shortcuts.length} raccourcis, tous modifiables.`,
                     <button className="st-btn" onClick={() => setActiveTab('shortcuts')}>
@@ -666,8 +701,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="st-section">
                   <h3>Coffres</h3>
                   <p className="vault-lead">
-                    Chaque coffre est un dossier de notes. Changer de coffre redémarre l’app ;
-                    retirer un coffre de la liste ne supprime aucun fichier.
+                    Chaque coffre est un dossier de notes. Retirer un coffre de la liste ne supprime
+                    aucun fichier.
                   </p>
                   <VaultManager />
                 </div>

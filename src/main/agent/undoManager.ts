@@ -65,4 +65,13 @@ export class LocalUndoManager implements UndoManager {
   }
 }
 
-export const globalUndoManager = new LocalUndoManager()
+// Une pile par dossier de notes : après un changement de coffre, « annuler » ne touche jamais l'autre coffre
+const managers = new Map<string, LocalUndoManager>()
+export function undoManagerFor(notesDir: string): LocalUndoManager {
+  let manager = managers.get(notesDir)
+  if (!manager) {
+    manager = new LocalUndoManager()
+    managers.set(notesDir, manager)
+  }
+  return manager
+}

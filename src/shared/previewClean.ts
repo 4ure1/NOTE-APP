@@ -142,6 +142,15 @@ export function cleanPreviewDocument(doc: Document, options: PreviewCleanOptions
     }
   }
 
+  // Caractère invisible posé après une icône pendant l'édition (previewInsert.ts)
+  const icons = clone.querySelectorAll('svg.ico')
+  for (let i = 0; i < icons.length; i++) {
+    const next = icons[i].nextSibling
+    if (!next || next.nodeType !== 3 || (next.nodeValue || '').charAt(0) !== zeroWidth) continue
+    next.nodeValue = (next.nodeValue || '').slice(1)
+    if (!next.nodeValue && next.parentNode) next.parentNode.removeChild(next)
+  }
+
   // Paragraphe créé par un clic dans le vide : retiré s'il est resté vide, gardé sinon
   const pending = clone.querySelectorAll('[data-nf-pending]')
   for (let i = 0; i < pending.length; i++) {
