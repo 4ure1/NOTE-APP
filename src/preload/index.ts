@@ -188,7 +188,10 @@ const api = {
     defaultFileName?: string
     notePath?: string
     extraCss?: string
+    docx?: unknown
   }) => ipcRenderer.invoke('export-note', params),
+  embedNoteAssets: (html: string, relativePath: string) =>
+    ipcRenderer.invoke('embed-note-assets', html, relativePath),
   prepareRenameOrMove: (
     oldRelativePath: string,
     newTarget: string,

@@ -1,5 +1,9 @@
 import { buildStandaloneHtml } from '../shared/standaloneHtml'
-import { BrowserWindow, dialog } from 'electron'
+import { dialog } from 'electron'
+import { printHtmlToPdf } from './printPdf'
+import { PRINT_CSS } from '../shared/printCss'
+import { buildDocx } from './docxWriter'
+import { sanitizeDocxModel } from '../shared/docxModel'
 import fs from 'fs'
 import {
   Document,
@@ -21,6 +25,8 @@ export interface ExportNoteParams {
   notePath?: string
   /** Réglages de l'app visibles dans l'aperçu : couleurs du thème, police des notes. */
   extraCss?: string
+  /** Note HTML lue en blocs (Word) ; absent : note Markdown, lue ligne par ligne. */
+  docx?: unknown
 }
 
 /**
@@ -62,7 +68,6 @@ export async function exportToPdf(
   themeCss: string,
   defaultFileName = 'note.pdf'
 ): Promise<{ success: boolean; filePath?: string; error?: string }> {
-  let printWin: BrowserWindow | null = null
   try {
     const saveRes = await dialog.showSaveDialog({
       title: 'Exporter la note en PDF Pro',
@@ -81,59 +86,17 @@ export async function exportToPdf(
   <title>${escapeXml(title)}</title>
   <style>
     ${themeCss}
-    @page {
-      margin: 18mm 15mm 20mm 15mm;
-      size: A4 portrait;
-    }
-    body {
-      background-color: #ffffff !important;
-      color: #1a1a1a !important;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif !important;
-      font-size: 11pt;
-      line-height: 1.6;
-    }
-    h1, h2, h3, h4, h5, h6 {
-      color: #09090b !important;
-      page-break-after: avoid;
-    }
-    h1.print-title {
-      font-size: 22pt;
-      margin-bottom: 15px;
-      border-bottom: 2px solid #38bdf8;
-      padding-bottom: 8px;
-    }
-    pre, blockquote, .card, .step, table {
-      page-break-inside: avoid;
-    }
-    pre {
-      background: #f4f4f5 !important;
-      color: #18181b !important;
-      border: 1px solid #e4e4e7 !important;
-      padding: 12px !important;
-      border-radius: 6px !important;
-    }
-    pre code {
-      color: #18181b !important;
-    }
+    ${PRINT_CSS}
   </style>
 </head>
 <body>
   <h1 class="print-title">${escapeXml(title)}</h1>
   ${htmlContent}
+  <style>${PRINT_CSS}</style>
 </body>
 </html>`
 
-    printWin = new BrowserWindow({
-      show: false,
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true
-      }
-    })
-
-    await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(printHtml)}`)
-
-    const pdfBuffer = await printWin.webContents.printToPDF({
+    const pdfBuffer = await printHtmlToPdf(printHtml, {
       printBackground: true,
       preferCSSPageSize: true,
       displayHeaderFooter: true,
@@ -147,10 +110,6 @@ export async function exportToPdf(
     return { success: true, filePath: saveRes.filePath }
   } catch (err: any) {
     return { success: false, error: err.message }
-  } finally {
-    if (printWin) {
-      printWin.destroy()
-    }
   }
 }
 
@@ -160,7 +119,8 @@ export async function exportToPdf(
 export async function exportToDocx(
   title: string,
   rawContent: string,
-  defaultFileName = 'note.docx'
+  defaultFileName = 'note.docx',
+  rawModel?: unknown
 ): Promise<{ success: boolean; filePath?: string; error?: string }> {
   try {
     const saveRes = await dialog.showSaveDialog({
@@ -171,6 +131,13 @@ export async function exportToDocx(
 
     if (saveRes.canceled || !saveRes.filePath) {
       return { success: false, error: 'Annulé par l\'utilisateur' }
+    }
+
+    if (rawModel !== undefined) {
+      const model = sanitizeDocxModel(rawModel)
+      if (!model) return { success: false, error: 'Note illisible pour l’export Word.' }
+      fs.writeFileSync(saveRes.filePath, await buildDocx(title, model))
+      return { success: true, filePath: saveRes.filePath }
     }
 
     const paragraphs: Paragraph[] = [

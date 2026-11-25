@@ -216,7 +216,10 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
 - Téléphone : règles en fin de `theme.css` (après `PHONE_MARKER`, écrans tactiles étroits seulement, jamais l'aperçu).
   L'export HTML et « Partager en un seul fichier HTML » mettent tout dans une copie : images et CSS locaux
   (`src/main/embedAssets.ts`, dossier de notes seulement), formules dessinées (`utils/exportMath.ts`), couleurs et police
-  des Paramètres, thème (`src/shared/standaloneHtml.ts`) ; les
+  des Paramètres, thème (`src/shared/standaloneHtml.ts`). Le PDF reçoit la même copie, imprimée par une session jetable
+  (`src/main/printPdf.ts`, pas d'adresse `data:` : 2 Mo au plus), en couleurs claires (`src/shared/printCss.ts`,
+  à compléter si le thème gagne une variable). Word : `docxModel.ts` (note → blocs, revérifiés par le main), `docxWriter.ts`,
+  canvas / formules / icônes dessinés en PNG par l'interface (`utils/exportDocx.ts`), images par `embed-note-assets` ; les
   canvas y sont réduits à l'écran par `--cw` (`markCanvasWidths`, sans JavaScript). Une
   note envoyée telle quelle n'a pas son thème (lien vers `.theme/notes.css`).
 - Alignement souple : `createSnapping` (`src/shared/snapping.ts`, calcul pur) accroche à 6 px d'écran (Alt l'ignore) ;
@@ -247,7 +250,7 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
 - Alignement et bordures : classes du thème `.ta-*` (texte), `.al-*` (place d'un bloc ou d'une image), `.bd` + `.bd-*`,
   posées par `createNoteStyle` (`src/shared/noteStyle.ts`, boutons compris), partagé par la barre de mise en forme, la
   barre des blocs et le clic droit (option `style`). Une nouvelle classe de mise en forme doit être reconnue par
-  `STYLE_CLASS` (`pasteSanitize.ts`), sinon elle est perdue au collage. Export Word : aucune mise en forme (texte seul).
+  `STYLE_CLASS` (`pasteSanitize.ts`), sinon elle est perdue au collage.
 - Fermeture auto dans l'aperçu : `createAutoPairs` (`src/shared/autoPairs.ts`) : `( [ {` partout, `"` dans le code
   seulement, jamais `'` (français) ; inactif pendant une session de champs de snippet. Monaco : `monacoConfig.ts`.
 - Couleurs du code dans l'aperçu : affichées seulement (API CSS Custom Highlight, `src/shared/codeColors.ts`), jamais

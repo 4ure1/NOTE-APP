@@ -2197,7 +2197,7 @@ function App() {
         format: 'html',
         title: getNoteTitle(),
         content: fileContent,
-        htmlRendered: await exportCopyOf(fileContent, 'html'),
+        htmlRendered: await exportCopyOf(fileContent),
         notePath: currentFile || undefined,
         extraCss: exportExtraCss()
       })

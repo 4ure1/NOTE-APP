@@ -3484,6 +3484,22 @@ function syncNotesTheme(): void {
 }
 
 // Handler Exportateur Pro Multi-formats (PDF, Word docx, HTML autonome)
+// Copie d'une note avec ses images et styles locaux intégrés (export Word, dessiné par l'interface)
+ipcMain.handle('embed-note-assets', (event, html: unknown, relativePath: unknown) => {
+  try {
+    if (!isMainSender(event)) return { success: false, error: 'Fenêtre indisponible.' }
+    if (typeof html !== 'string' || typeof relativePath !== 'string') {
+      return { success: false, error: 'Demande invalide.' }
+    }
+    notePath(relativePath)
+    const done = embedLocalAssets(stripNotesThemeLink(html), NOTES_DIR, relativePath)
+    return { success: true, html: done.html, missing: done.missing, remoteImages: done.remote }
+  } catch (err) {
+    console.error('[Export]', err)
+    return { success: false, error: err instanceof Error ? err.message : String(err) }
+  }
+})
+
 ipcMain.handle('export-note', async (_event, params: ExportNoteParams) => {
   // Thème de l'app embarqué dans l'export (un ancien .snippets/theme.css personnalisé reste prioritaire)
   let themeCss = bundledThemeCss
@@ -3513,12 +3529,12 @@ ipcMain.handle('export-note', async (_event, params: ExportNoteParams) => {
     params.defaultFileName ||
     (params.title ? params.title.replace(/[^a-zA-Z0-9_\u00C0-\u017F\s-]/g, '').trim() : 'note')
 
-  // Un seul fichier : images et styles rangés à côté de la note écrits dans la copie
+  // Images et styles rangés à côté de la note écrits dans la copie (HTML, et page à imprimer en PDF)
   const rendered = params.htmlRendered || params.content
   let html = rendered
   let missing: string[] = []
   let remoteImages = 0
-  if (params.format === 'html' && params.htmlRendered && typeof params.notePath === 'string') {
+  if (params.format !== 'docx' && params.htmlRendered && typeof params.notePath === 'string') {
     try {
       const embedded = embedLocalAssets(rendered, NOTES_DIR, params.notePath)
       html = embedded.html
@@ -3539,15 +3555,16 @@ ipcMain.handle('export-note', async (_event, params: ExportNoteParams) => {
     )
     return { ...res, missing, remoteImages }
   } else if (params.format === 'pdf') {
-    // Pas d'images intégrées : le PDF est chargé par une adresse data:, limitée à 2 Mo par Chromium
-    return await exportToPdf(
-      params.title,
-      rendered,
-      themeCss,
-      `${baseFileName}.pdf`
-    )
+    const res = await exportToPdf(params.title, html, themeCss, `${baseFileName}.pdf`)
+    // Les images en ligne sont dans le PDF : seules les absentes sont à signaler
+    return { ...res, missing, remoteImages: 0 }
   } else if (params.format === 'docx') {
-    return await exportToDocx(params.title, params.content, `${baseFileName}.docx`)
+    return await exportToDocx(
+      params.title,
+      params.content,
+      `${baseFileName}.docx`,
+      params.docx
+    )
   }
 
   return { success: false, error: 'Format non supporté' }

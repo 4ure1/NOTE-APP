@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react'
 import Modal from './Modal'
+import { docxModelOf } from '../utils/exportDocx'
 import { describeExportGaps, exportCopyOf, exportExtraCss } from '../utils/exportCopy'
 import { PdfIcon, DocIcon, GlobeIcon, ShareIcon, XIcon } from './Icons'
 
@@ -38,6 +39,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setExportMessage(null)
     try {
       if (window.api?.exportNote) {
+        // Word : note lue en blocs, images locales intégrées d'abord
+        let docx: unknown
+        let lost: { missing?: string[]; remoteImages?: number } = {}
+        if (selectedFormat === 'docx' && htmlRendered) {
+          const ready = await window.api.embedNoteAssets(htmlRendered, currentFilePath)
+          if (!ready.success) throw new Error(ready.error)
+          lost = { missing: ready.missing, remoteImages: ready.remoteImages }
+          docx = await docxModelOf(ready.html)
+        }
         const res = await window.api.exportNote({
           format: selectedFormat,
           title: title.trim() || 'Note',
@@ -45,14 +55,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           // Les couleurs du code ne sont qu'affichées dans l'aperçu : écrites ici, dans l'export seulement
           htmlRendered:
             htmlRendered && selectedFormat !== 'docx'
-              ? await exportCopyOf(htmlRendered, selectedFormat)
+              ? await exportCopyOf(htmlRendered)
               : htmlRendered || content,
           notePath: currentFilePath,
-          extraCss: exportExtraCss()
+          extraCss: exportExtraCss(),
+          docx
         })
 
         if (res.success && res.filePath) {
-          const gaps = describeExportGaps(res)
+          const gaps = describeExportGaps({ ...lost, ...res })
           setExportMessage({
             text: `Exporté avec succès : ${res.filePath}` + (gaps ? `. À savoir : ${gaps}.` : '')
           })
@@ -85,7 +96,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       id: 'docx',
       name: 'Document Word (.docx)',
       icon: <DocIcon size={20} />,
-      desc: 'Fichier natif Microsoft Word structuré : Titres H1-H3, listes à puces, blocs de code ombrés et callouts.',
+      desc: 'Document Word modifiable : titres, couleurs, listes, tableaux, code, encadrés, images. Canvas et formules en images.',
       badge: 'Éditable'
     },
     {

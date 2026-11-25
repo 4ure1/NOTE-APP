@@ -215,15 +215,24 @@ interface CustomAPI {
     defaultFileName?: string
     notePath?: string
     extraCss?: string
+    docx?: unknown
   }) => Promise<{
     success: boolean
     filePath?: string
     error?: string
-    /** Fichiers demandés par la note et non trouvés (export HTML). */
+    /** Fichiers demandés par la note et non trouvés (export HTML et PDF). */
     missing?: string[]
     /** Images prises sur internet, restées des liens (export HTML). */
     remoteImages?: number
   }>
+  // Copie d'une note avec ses images et styles locaux intégrés (export Word)
+  embedNoteAssets: (
+    html: string,
+    relativePath: string
+  ) => Promise<
+    | { success: true; html: string; missing: string[]; remoteImages: number }
+    | { success: false; error: string }
+  >
   prepareRenameOrMove: (
     oldRelativePath: string,
     newTarget: string,

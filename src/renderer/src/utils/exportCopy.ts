@@ -4,13 +4,11 @@ import { renderMathInHtml } from './exportMath'
 import { previewThemeMessage } from './appTheme'
 
 /**
- * Copie d'une note HTML prête à être exportée : couleurs du code écrites, et pour un fichier HTML formules
- * dessinées et largeur des canvas inscrite pour les écrans étroits. La note elle-même n'est pas modifiée.
+ * Copie d'une note HTML prête à être exportée (HTML ou PDF) : couleurs du code écrites, formules dessinées, et
+ * largeur des canvas inscrite pour qu'ils tiennent sur l'écran ou la page. La note elle-même n'est pas modifiée.
  */
-export async function exportCopyOf(html: string, format: 'html' | 'pdf'): Promise<string> {
+export async function exportCopyOf(html: string): Promise<string> {
   const colored = highlightAllCodeBlocksInHtml(html, { fill: true }).newHtml
-  // PDF : chargé par une adresse data: de 2 Mo au plus (exportNote.ts), rien d'ajouté
-  if (format === 'pdf') return colored
   const marked = markCanvasWidths(colored, (text) =>
     new DOMParser().parseFromString(text, 'text/html')
   )
