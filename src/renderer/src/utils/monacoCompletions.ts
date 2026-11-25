@@ -3,6 +3,7 @@ import { Snippet } from '../types/snippets'
 import { getSnippetBodyText } from './snippetEngine'
 import { resolveNotesThemeVariable } from './notesTheme'
 import { generateDynamicSnippets } from './dynamicSnippets'
+import { noteIconSnippets } from './noteIcons'
 
 // Liste exhaustive des balises HTML5 avec snippets d'expansion intelligents
 const HTML_TAGS: Array<{ tag: string; desc: string; snippet?: string; void?: boolean }> = [
@@ -159,7 +160,12 @@ export function registerEnhancedCompletions(
         (s) => s.scope === 'html' && !known.has(s.prefix)
       )
 
-      const suggestions: monaco.languages.CompletionItem[] = [...generated, ...snippets]
+      // Icônes : seulement quand on les demande (/ico-…)
+      const icons: Snippet[] = /^ico/i.test(typedPrefix)
+        ? noteIconSnippets().filter((s) => !known.has(s.prefix))
+        : []
+
+      const suggestions: monaco.languages.CompletionItem[] = [...generated, ...icons, ...snippets]
         .filter((s) => s.scope === 'html' || s.scope === 'all')
         .map((s) => ({
           label: {

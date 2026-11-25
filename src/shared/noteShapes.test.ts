@@ -153,7 +153,9 @@ describe('Mes formes : données reçues', () => {
     const good = { d: 'M 1 2 Q 3 4 5 6 L 7 8', color: 'red', width: 'iw6', hl: false }
     expect(sanitizeShape(raw([]))).toBeNull()
     expect(sanitizeShape(raw([{ d: 'M 1 1"/><script>' }]))).toBeNull()
-    const shape = sanitizeShape(raw([good, { d: 'M 1 1 L 2 2', color: '"x', width: 9, hl: 1 }, 4]))!
+    const shape = sanitizeShape(
+      raw([good, { d: 'M 1 1 L 2 2', color: 'constructor', width: 9, hl: 1 }, 4])
+    )!
     expect(shape.name).toBe('Dessin')
     expect(shape.paths).toEqual([good, { d: 'M 1 1 L 2 2', color: '', width: '', hl: false }])
     const html = shapeCanvasHtml(shape)
@@ -163,6 +165,34 @@ describe('Mes formes : données reçues', () => {
     // Trop lourd : coupé
     const huge = { ...good, d: 'M 1 1' + ' L 2 2'.repeat(20000) }
     expect(sanitizeShape(raw([good, huge]))!.paths).toHaveLength(1)
+  })
+
+  it('icônes d’une forme : connues seulement, remises au-dessus du texte', () => {
+    const shape = sanitizeShape({
+      id: 'x',
+      type: 'rect',
+      w: 80,
+      h: 60,
+      text: 'Salle',
+      icons: [
+        { label: 'Serveur', size: 'l', color: 'r' },
+        { label: '<script>', size: 'l' },
+        { label: 'Wi-Fi', size: 'zz', color: '"' },
+        3
+      ]
+    })!
+    expect(shape.icons).toEqual([
+      { label: 'Serveur', size: 'l', color: 'r' },
+      { label: 'Wi-Fi', size: '', color: '' }
+    ])
+    const t = document.createElement('template')
+    t.innerHTML = shapeCanvasHtml(shape)
+    const ps = t.content.querySelectorAll('p')
+    expect(ps).toHaveLength(2)
+    expect(ps[0].querySelectorAll('svg.ico')).toHaveLength(2)
+    expect(ps[1].textContent).toBe('Salle')
+    t.innerHTML = shapeCanvasHtml({ ...shape, text: '' })
+    expect(t.content.querySelectorAll('p')).toHaveLength(1)
   })
 
   it('liste : identifiants manquants ou en double écartés, 200 au plus', () => {

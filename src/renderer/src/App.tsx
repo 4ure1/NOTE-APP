@@ -98,6 +98,7 @@ import UnreadableNotePanel from './components/UnreadableNotePanel'
 import ExternalChangeBar, { ExternalChangeReason } from './components/ExternalChangeBar'
 import { copyNoteName } from './utils/copyNoteName'
 import { previewThemeMessage } from './utils/appTheme'
+import { previewKeepsEscape } from './utils/previewBusy'
 import { formatRelativeDate } from './utils/relativeDate'
 import getCaretCoordinates from 'textarea-caret'
 import { describeApiError, isAccessDenied, notifyApiError, ensureSuccess } from './utils/apiError'
@@ -2448,6 +2449,7 @@ function App() {
   useEffect(() => {
     const unsubEscape = window.api?.onEscapePressed?.(() => {
       if (closeInsertMenu()) return
+      if (previewKeepsEscape()) return
       if (isRenderFullscreenRef.current) {
         if (currentFile) {
           if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {

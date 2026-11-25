@@ -199,7 +199,8 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
 - Dessin à main levée : `svg.canvas-ink > path.ink` (couleur, `iw2` / `iw6`, `ihl`) en fin de canvas ; calculs dans `inkKit.ts`,
   outil dans `inkTool.ts` (autonomes), installé avant les autres outils dont il arrête les événements ; message `NF_DRAW`.
   Tout remplacement du `<body>` (annulation) doit être suivi de `inkTool.refresh()`. « Agrandir » vise le canvas par une
-  feuille d'aide (`nth-child`), rien n'est posé sur la note. Dessin gardé dans « Mes formes » : `.node.sh-ink`.
+  feuille d'aide (`nth-child`), rien n'est posé sur la note. Échap : l'aperçu prévient l'app (`NF_BUSY`, `utils/previewBusy.ts`)
+  pour qu'elle ne quitte pas le plein écran. Traits et cartes sélectionnés se déplacent ensemble (`strokes` / `cards`). Dessin gardé dans « Mes formes » : `.node.sh-ink`.
 - Icône dans un élément : `putIcon` (`previewInsert.ts`) ; dépôt dans un texte, une case, une carte ou une forme (`iconSpot`),
   bouton de la barre d'une carte et clic droit (`iconPicker.ts`), `/ico-…` (à partir de 3 lettres dans le menu « / »).
 - Barre d'insertion (notes HTML) : `components/InsertBar.tsx` (ruban, rail ou panneau, choix dans Paramètres › Éditeur,

@@ -58,3 +58,47 @@ describe('sanitizePastedHtml', () => {
     expect(holder.innerHTML).toBe('t')
   })
 })
+
+describe('collage d’un canvas', () => {
+  const CANVAS =
+    '<div class="canvas" style="height: 300px; color: rgb(1, 2, 3);">' +
+    '<svg class="canvas-links" onload="x()"><g class="link lk-inherit red" data-from="1:right" data-to="2:left@0.5">' +
+    '<path class="link-line" d="M 1 2 C 3 4 5 6 7 8" style="fill:url(javascript:1)"></path>' +
+    '<text class="link-text link-mid" x="5" y="-6" text-anchor="middle">nom</text></g></svg>' +
+    '<div class="node shape sh-rect blue shm-dashed" data-node="1" style="left: 40px; top: 60px; width: 140px; min-height: 70px; position: fixed;">' +
+    '<svg class="shape-bg" viewBox="0 0 140 70" preserveAspectRatio="none"><path d="M 0 0 H 140 Z"></path></svg><p>A</p></div>' +
+    '<svg class="canvas-ink"><path class="ink red ihl" d="M 1 1 L 9 9"></path></svg></div>'
+
+  it('places, flèches, formes et dessin gardés ; le reste des styles retiré', () => {
+    const box = document.createElement('div')
+    box.appendChild(sanitizePastedHtml(document, CANVAS))
+    const canvas = box.querySelector('.canvas')!
+    expect(canvas.getAttribute('style')).toBe('height: 300px;')
+    const node = box.querySelector('.node')!
+    expect(node.getAttribute('style')).toBe(
+      'left: 40px; top: 60px; width: 140px; min-height: 70px;'
+    )
+    expect(node.getAttribute('data-node')).toBe('1')
+    expect(node.className).toBe('node shape sh-rect blue shm-dashed')
+    expect(box.querySelector('.link')!.getAttribute('data-to')).toBe('2:left@0.5')
+    expect(box.querySelector('.link')!.getAttribute('class')).toBe('link lk-inherit red')
+    expect(box.querySelector('text')!.textContent).toBe('nom')
+    expect(box.querySelector('.ink')!.getAttribute('class')).toBe('ink red ihl')
+    expect(box.querySelector('.shape-bg')!.getAttribute('viewBox')).toBe('0 0 140 70')
+    expect(box.innerHTML).not.toMatch(/onload|javascript|position|color:/)
+  })
+
+  it('carte collée seule : pas de place ; rien d’actif dans un dessin', () => {
+    const box = document.createElement('div')
+    box.appendChild(
+      sanitizePastedHtml(
+        document,
+        '<div class="node red" style="left: 40px; top: 9px;"><p>A</p></div>' +
+          '<svg class="canvas-ink"><image href="http://x"></image>' +
+          '<path class="ink" d="M 1 1" onclick="b()" constructor="x"></path><a href="javascript:1"><path d="M 2 2"></path></a></svg>'
+      )
+    )
+    expect(box.querySelector('.node')!.hasAttribute('style')).toBe(false)
+    expect(box.querySelector('svg')!.innerHTML).toBe('<path d="M 1 1" class="ink"></path>')
+  })
+})

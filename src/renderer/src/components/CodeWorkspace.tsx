@@ -42,7 +42,7 @@ import { setInsertBarOpen, useInsertBar } from '../utils/insertBar'
 import { findInsertSnippet, type InsertItem } from '../utils/insertItems'
 import { getSnippetBodyText } from '../utils/snippetEngine'
 import { createPreviewInsert } from '../utils/previewInsert'
-import { ICON_COLORS, ICON_SIZES, NOTE_ICONS } from '../utils/noteIcons'
+import { ICON_COLORS, ICON_SIZES, NOTE_ICONS, noteIconSnippets } from '../utils/noteIcons'
 import { createCodeColors } from '../utils/codeColors'
 import { CODE_LANGUAGES } from '../utils/codeLanguages'
 import { sanitizePastedHtml } from '../utils/pasteSanitize'
@@ -522,13 +522,7 @@ export const prepareHtmlPreview = (
         var createPreviewInsert = ${createPreviewInsert.toString()};
         var noteIcons = ${JSON.stringify(NOTE_ICONS)};
         // Icônes par le menu « / » : /ico-serveur…
-        var iconSnippets = noteIcons.map(function(i) {
-          return {
-            id: 'ico-' + i.id, prefix: 'ico-' + i.id, name: i.label, scope: 'html', category: 'Icônes',
-            description: 'Icône : ' + i.words,
-            body: ['<svg class="ico" viewBox="0 0 24 24" role="img" aria-label="' + i.label + '">' + i.body + '</svg>']
-          };
-        });
+        var iconSnippets = ${JSON.stringify(noteIconSnippets())};
         var noteIconOptions = ${JSON.stringify({ sizes: ICON_SIZES, colors: ICON_COLORS })};
         var codeLanguages = ${JSON.stringify(CODE_LANGUAGES)};
         // Collage riche nettoyé : src/shared/pasteSanitize.ts (fonction autonome)
@@ -606,7 +600,17 @@ export const prepareHtmlPreview = (
         function undoNow() {
           if (undoHistory.undo()) { inkTool.refresh(); emitDocChange(); }
         }
-        var iconPicker = createIconPicker(document, { icons: noteIcons, sizes: noteIconOptions.sizes, colors: noteIconOptions.colors });
+        // Échap est d'abord pour le dessin et le choix d'une icône : l'app ne quitte pas le plein écran
+        var previewBusy = { ink: false, icons: false };
+        function setPreviewBusy(key, on) {
+          if (previewBusy[key] === on) return;
+          previewBusy[key] = on;
+          window.parent.postMessage({ type: 'NF_BUSY', busy: previewBusy.ink || previewBusy.icons }, '*');
+        }
+        var iconPicker = createIconPicker(document, {
+          icons: noteIcons, sizes: noteIconOptions.sizes, colors: noteIconOptions.colors,
+          onState: function(open) { setPreviewBusy('icons', open); }
+        });
         function pickIconFor(target, x, y, size) {
           iconPicker.open(x, y, function(html) {
             if (!target.isConnected) return;
@@ -626,7 +630,14 @@ export const prepareHtmlPreview = (
           addShape: function(canvas, spec) { canvasEditor.addShape(canvas, spec); },
           grow: function(canvas) { canvasEditor.grow(canvas); },
           onSaveShape: function(shape) { window.parent.postMessage({ type: 'NF_SAVE_SHAPE', shape: shape }, '*'); },
-          hasCards: function() { return canvasEditor.selected().length > 0; }
+          hasCards: function() { return canvasEditor.selected().length > 0; },
+          inChosenCard: function(target) { return canvasEditor.selected().some(function(c) { return c.contains(target); }); },
+          cards: {
+            start: function(canvas) { canvasEditor.startGroup(canvas); },
+            move: function(dx, dy) { canvasEditor.moveGroupBy(dx, dy); },
+            clear: function() { canvasEditor.select([]); }
+          },
+          onState: function(busy) { setPreviewBusy('ink', busy); }
         });
         // Cartes et flèches des .canvas : écouteurs posés avant ceux de l'aperçu (Suppr sur une flèche)
         var canvasEditor = installCanvasEditor(document, {
@@ -634,6 +645,10 @@ export const prepareHtmlPreview = (
           snapping: snapping,
           shapes: createShapeKit(),
           onPickIcon: function(node, x, y) { pickIconFor(node, x, y, node.classList.contains('shape') ? 'l' : ''); },
+          strokes: {
+            start: function(canvas) { inkTool.startMove(canvas); },
+            move: function(dx, dy) { inkTool.moveBy(dx, dy); }
+          },
           onMarquee: function(canvas, area, additive) { inkTool.selectIn(canvas, area, additive); },
           onSaveShape: function(shape) { window.parent.postMessage({ type: 'NF_SAVE_SHAPE', shape: shape }, '*'); },
           onChange: emitDocChange,

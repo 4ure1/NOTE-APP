@@ -15,6 +15,7 @@ export interface IconPickerOptions {
   icons: PickerIcon[]
   sizes: Array<{ id: string; label: string; short: string }>
   colors: Array<{ id: string; label: string; hex: string }>
+  onState?: (open: boolean) => void
 }
 
 export interface IconPicker {
@@ -146,6 +147,7 @@ export function createIconPicker(doc: Document, options: IconPickerOptions): Ico
 
   function close(): void {
     if (panel) panel.remove()
+    if (panel && options.onState) options.onState(false)
     panel = null
     grid = null
     picked = null
@@ -181,6 +183,7 @@ export function createIconPicker(doc: Document, options: IconPickerOptions): Ico
     p.style.left = Math.max(6, Math.min(x, vw - (p.offsetWidth || 292) - 6)) + 'px'
     p.style.top = Math.max(6, Math.min(y, vh - (p.offsetHeight || 270) - 6)) + 'px'
     panel = p
+    if (options.onState) options.onState(true)
     input.focus()
   }
 

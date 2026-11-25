@@ -28,8 +28,18 @@ export interface InkToolOptions {
   /** Agrandit le canvas pour que les traits y tiennent. */
   grow: (canvas: Element) => void
   onSaveShape?: (shape: Record<string, unknown>) => void
-  /** Des cartes sont aussi sélectionnées (Suppr les concerne aussi). */
+  /** Des cartes sont aussi sélectionnées (Suppr et les flèches les concernent aussi). */
   hasCards?: () => boolean
+  /** Cet élément est dans une carte sélectionnée. */
+  inChosenCard?: (target: Element) => boolean
+  /** Cartes sélectionnées déplacées avec les traits (start puis décalages depuis le début). */
+  cards?: {
+    start: (canvas: Element) => void
+    move: (dx: number, dy: number) => void
+    clear: () => void
+  }
+  /** Dessin, sélection de traits ou plus rien (Échap ne doit pas quitter le plein écran). */
+  onState?: (busy: boolean) => void
 }
 
 export type InkMode = 'select' | 'pen' | 'hl' | 'erase'
@@ -43,6 +53,9 @@ export interface InkTool {
   /** Sélectionne les traits d'une zone (cadre tiré dans le vide). */
   selectIn(canvas: Element, area: InkBox, additive: boolean): void
   selected(): Element[]
+  /** Traits sélectionnés déplacés avec des cartes (startMove puis décalages depuis le début). */
+  startMove(canvas: Element): void
+  moveBy(dx: number, dy: number): void
   /** Outil courant (tests). */
   setMode(mode: InkMode): void
 }
@@ -84,7 +97,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     | null
     | { kind: 'draw'; canvas: Element; points: InkPoint[]; line: Element }
     | { kind: 'erase'; canvas: Element; removed: boolean }
-    | { kind: 'move'; canvas: Element; from: InkPoint; start: string[]; moved: boolean } = null
+    | { kind: 'move'; canvas: Element; from: InkPoint; moved: boolean } = null
 
   // ---------- Note ----------
   function inkSvg(target: Element, create: boolean): Element | null {
@@ -371,12 +384,18 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     if (mode === 'select' || mode === 'erase') mode = 'pen'
     setChosen([], null)
     attach()
+    report()
+  }
+
+  function report(): void {
+    if (options.onState) options.onState(!!canvas || chosen.length > 0)
   }
 
   function stop(): void {
     setBig(false)
     const left = canvas
     canvas = null
+    report()
     gesture = null
     if (overlay) overlay.remove()
     overlay = null
@@ -414,6 +433,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     chosen = list
     chosenCanvas = list.length ? target : null
     drawChosen()
+    report()
   }
 
   function chosenBox(): InkBox {
@@ -509,6 +529,19 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     options.onChange()
   }
 
+  // Déplacement des traits sélectionnés, par eux-mêmes ou avec des cartes
+  let moveStart: string[] = []
+  function startMove(target: Element): void {
+    moveStart = chosenCanvas === target ? chosen.map(dOf) : []
+  }
+  function moveBy(dx: number, dy: number): void {
+    if (!moveStart.length) return
+    chosen.forEach((s, i) => {
+      if (moveStart[i] !== undefined) s.setAttribute('d', kit.translate(moveStart[i], dx, dy))
+    })
+    drawChosen()
+  }
+
   function describe(): Record<string, unknown> {
     const box = chosenBox()
     const pad = 4
@@ -540,6 +573,16 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
   function stopEvent(e: Event): void {
     e.preventDefault()
     e.stopImmediatePropagation()
+  }
+
+  /** Garde la souris jusqu'à la fin du geste, même hors du canvas ou de l'aperçu. */
+  function capture(target: Element, e: PointerEvent): void {
+    if (!target.setPointerCapture || e.pointerId === undefined) return
+    try {
+      target.setPointerCapture(e.pointerId)
+    } catch (err) {
+      console.debug('[Dessin] capture', err)
+    }
   }
 
   function eraseAt(target: Element, p: InkPoint): void {
@@ -606,14 +649,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
       stopEvent(e)
       if (e.button !== 0) return
       const p = local(canvas, e)
-      // La couche garde la souris jusqu'à la fin du trait, même hors du canvas
-      if (overlay.setPointerCapture && e.pointerId !== undefined) {
-        try {
-          overlay.setPointerCapture(e.pointerId)
-        } catch (err) {
-          console.debug('[Dessin] capture', err)
-        }
-      }
+      capture(overlay, e)
       if (mode === 'erase') {
         gesture = { kind: 'erase', canvas, removed: false }
         eraseAt(canvas, p)
@@ -640,12 +676,19 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
           setChosen(chosen.indexOf(hit) !== -1 ? same : same.concat([hit]), over)
           return
         }
-        if (chosen.indexOf(hit) === -1) setChosen([hit], over)
-        gesture = { kind: 'move', canvas: over, from: p, start: chosen.map(dOf), moved: false }
+        if (chosen.indexOf(hit) === -1) {
+          setChosen([hit], over)
+          if (options.cards) options.cards.clear()
+        }
+        startMove(over)
+        if (options.cards) options.cards.start(over)
+        capture(over, e)
+        gesture = { kind: 'move', canvas: over, from: p, moved: false }
         return
       }
     }
-    if (chosen.length && !e.shiftKey) setChosen([], null)
+    const kept = options.inChosenCard && options.inChosenCard(target)
+    if (chosen.length && !e.shiftKey && !kept) setChosen([], null)
   }
 
   function onPointerMove(e: PointerEvent): void {
@@ -672,8 +715,8 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
       if (!g.moved && Math.hypot(dx, dy) < 3) return
       if (!g.moved) options.beforeChange()
       g.moved = true
-      chosen.forEach((s, i) => s.setAttribute('d', kit.translate(g.start[i], dx, dy)))
-      drawChosen()
+      moveBy(dx, dy)
+      if (options.cards) options.cards.move(dx, dy)
     }
   }
 
@@ -737,6 +780,25 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     if (!chosen.length) return
     const field = e.target as Element | null
     if (field && field.nodeName === 'INPUT') return
+    const ARROWS: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1]
+    }
+    const arrow = e.ctrlKey || e.metaKey || e.altKey ? undefined : ARROWS[e.key]
+    // Avec des cartes, l'éditeur de canvas s'en charge et entraîne les traits
+    if (arrow && options.hasCards && options.hasCards()) return
+    if (arrow && chosenCanvas) {
+      stopEvent(e)
+      const step = e.shiftKey ? 10 : 1
+      options.beforeChange()
+      startMove(chosenCanvas)
+      moveBy(arrow[0] * step, arrow[1] * step)
+      options.grow(chosenCanvas)
+      options.onChange()
+      return
+    }
     if (e.key === 'Delete' || e.key === 'Backspace') {
       // Cartes sélectionnées avec les traits : l'éditeur de canvas les supprime ensuite
       if (!options.hasCards || !options.hasCards()) stopEvent(e)
@@ -764,6 +826,8 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     refresh,
     selectIn,
     selected: () => chosen.slice(),
+    startMove,
+    moveBy,
     setMode: (value) => {
       mode = value
       if (canvas) drawBar()

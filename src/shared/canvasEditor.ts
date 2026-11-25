@@ -43,6 +43,8 @@ export interface CanvasEditorOptions {
   onPickIcon?: (node: Element, x: number, y: number) => void
   /** Cadre de sélection tiré dans le vide (traits dessinés). */
   onMarquee?: (canvas: Element, area: CanvasBox, additive: boolean) => void
+  /** Cartes sélectionnées déplacées : les traits sélectionnés suivent. */
+  strokes?: { start: (canvas: Element) => void; move: (dx: number, dy: number) => void }
 }
 
 export type LinkPart = 'from' | 'mid' | 'to'
@@ -67,6 +69,9 @@ export interface CanvasEditor {
   ): Element | null
   /** Agrandit le canvas pour que tout y tienne. */
   grow(canvas: Element): void
+  /** Cartes sélectionnées entraînées par des traits : début, puis décalages depuis le début. */
+  startGroup(canvas: Element): void
+  moveGroupBy(dx: number, dy: number): void
   /** Flèches et interface d'une carte dont le contenu a changé. */
   changed(node: Element): void
   /** Réponse à onSaveShape : le bouton le montre un instant. */
@@ -628,8 +633,15 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     const textIn = (c: Element): string =>
       (c.textContent || '').split(String.fromCharCode(8203)).join('').trim()
     const lines: string[] = []
+    const icons = Array.from(node.querySelectorAll('svg.ico')).map((i) => ({
+      label: i.getAttribute('aria-label') || '',
+      size: i.classList.contains('ico-xl') ? 'xl' : i.classList.contains('ico-l') ? 'l' : '',
+      color: ['r', 'o', 'y', 'g', 't', 'b', 'p'].find((c) => i.classList.contains(c)) || ''
+    }))
     Array.from(node.children).forEach((c) => {
       if (c.classList.contains('shape-bg')) return
+      // Ligne d'icônes : gardée à part
+      if (!textIn(c) && c.querySelector('svg.ico')) return
       if (c.classList.contains('uml-sec')) {
         lines.push('--')
         Array.from(c.children).forEach((p) => lines.push(textIn(p)))
@@ -647,6 +659,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       color: colorOf(node),
       mods,
       text,
+      icons,
       name: text.split('\n')[0]
     }
   }
@@ -856,6 +869,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
   // Barre de la flèche sélectionnée
   let linkBar: HTMLElement | null = null
   let fieldTouched = false
+  // Flèche tirée à l'instant, pas encore choisie par un clic
+  let freshLink: Element | null = null
 
   function ensureStyle(): void {
     if (!doc.head || doc.getElementById('nf-canvas-style')) return
@@ -1746,7 +1761,13 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     }
     // Forme : la tirer par n'importe où la déplace ; un simple clic place le curseur dans son texte
     const form = target.closest('.canvas > .node.shape')
-    if (form && e.button === 0 && !e.shiftKey && !target.closest('a') && !isWriting(form)) {
+    if (
+      form &&
+      e.button === 0 &&
+      !e.shiftKey &&
+      !target.closest('a') &&
+      (!isWriting(form) || chosen.indexOf(form) !== -1)
+    ) {
       e.preventDefault()
       if (chosen.indexOf(form) === -1) setChosen([])
       if (selectedLink) selectLink(null)
@@ -1774,6 +1795,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       if (best) {
         e.preventDefault()
         ensureUi(canvas)
+        freshLink = null
         selectLink(best)
         return
       }
@@ -1808,6 +1830,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     e: PointerEvent,
     side?: CanvasSide
   ): void {
+    if (kind === 'move' && options.strokes) options.strokes.start(canvas)
     // Carte d'une sélection : toute la sélection se déplace avec elle
     const together =
       kind === 'move' && chosen.length > 1 && chosen.indexOf(node) !== -1 ? chosen : [node]
@@ -2006,6 +2029,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       }
     })
     const inside = { x: Math.max(0, x), y: Math.max(minTop, y) }
+    if (options.strokes) options.strokes.move(inside.x - left, inside.y - top)
     if (inside.x !== x) guides = guides.filter((g) => g.axis !== 'x')
     if (inside.y !== y) guides = guides.filter((g) => g.axis !== 'y')
     group.forEach((g) => {
@@ -2016,6 +2040,29 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     showGuides(guides)
     growCanvas(canvas)
     relayout(canvas)
+  }
+
+  // Cartes sélectionnées déplacées par un trait : jamais hors du canvas, sans accroche
+  let pulled: Array<{ node: Element; box: CanvasBox }> = []
+  function startGroup(canvas: Element): void {
+    pulled =
+      chosen.length && chosen[0].parentElement === canvas
+        ? chosen.map((n) => ({ node: n, box: boxOf(n) }))
+        : []
+  }
+  function moveGroupBy(dx: number, dy: number): void {
+    if (!pulled.length) return
+    const canvas = pulled[0].node.parentElement
+    if (!canvas) return
+    pulled.forEach((g) => {
+      const el = g.node as HTMLElement
+      el.style.left = Math.round(Math.max(0, g.box.x + dx)) + 'px'
+      el.style.top = Math.round(Math.max(0, g.box.y + dy)) + 'px'
+    })
+    growCanvas(canvas)
+    relayout(canvas)
+    drawChosen()
+    if (hovered) placeFrame(hovered)
   }
 
   function drawMarquee(box: CanvasBox): void {
@@ -2078,6 +2125,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
         const end = endOn(target, anchorOf(d.node, d.side, d.at), p)
         const made = connect(d.canvas, d.node, d.side, target, end.side, d.at, end.at)
         if (made) selectLink(made)
+        freshLink = made
         if (hovered) placeFrame(hovered)
         options.onChange()
       }
@@ -2106,6 +2154,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     if (ARROWS[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey) {
       stop()
       before()
+      if (options.strokes) options.strokes.start(canvas)
       moveGroup(
         canvas,
         chosen.map((n) => ({ node: n, box: boxOf(n) })),
@@ -2143,6 +2192,12 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     if (!selectedLink) return
     if (!selectedLink.isConnected) {
       selectLink(null)
+      return
+    }
+    // Flèche qui vient d'être tirée : Retour arrière reste au texte, seul Suppr l'efface
+    if (e.key === 'Backspace' && selectedLink === freshLink) {
+      selectLink(null)
+      guardShapeText(e)
       return
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -2201,6 +2256,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     dropNode,
     current,
     addShape,
+    startGroup,
+    moveGroupBy,
     grow: growCanvas,
     changed: (node) => {
       const canvas = node.parentElement

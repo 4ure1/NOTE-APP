@@ -408,6 +408,27 @@ export function searchNoteIcons(query: string): NoteIcon[] {
   return q ? NOTE_ICONS.filter((i) => plain(i.label + ' ' + i.words).includes(q)) : NOTE_ICONS
 }
 
+/** Snippets « /ico-serveur » (menu « / » de l'aperçu et de l'éditeur de code). */
+export function noteIconSnippets(): Array<{
+  id: string
+  prefix: string
+  name: string
+  scope: 'html'
+  category: string
+  description: string
+  body: string[]
+}> {
+  return NOTE_ICONS.map((i) => ({
+    id: 'ico-' + i.id,
+    prefix: 'ico-' + i.id,
+    name: i.label,
+    scope: 'html',
+    category: 'Icônes',
+    description: 'Icône : ' + i.words,
+    body: [noteIconSvg(i.id, '', '')]
+  }))
+}
+
 /** SVG à écrire dans la note. */
 export function noteIconSvg(id: string, size: IconSize, color: string): string {
   const found = NOTE_ICONS.find((i) => i.id === id)

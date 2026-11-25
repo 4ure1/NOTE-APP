@@ -3,6 +3,7 @@
  * .snippets/shapes.json) et HTML écrit dans la note. Une forme est une carte de canvas (.node.shape).
  */
 import { createShapeKit } from './shapeKit'
+import { ICON_COLORS, ICON_SIZES, NOTE_ICONS, noteIconSvg, type IconSize } from './noteIcons'
 
 export interface ShapeModel {
   type: string
@@ -26,6 +27,14 @@ export interface ShapeStyle {
   text: string
   /** Dessin à main levée (type 'ink') : traits, dans une boîte de w × h. */
   paths?: InkStroke[]
+  /** Icônes de la forme, par leur nom. */
+  icons?: ShapeIcon[]
+}
+
+export interface ShapeIcon {
+  label: string
+  size: IconSize
+  color: string
 }
 
 export interface InkStroke {
@@ -107,6 +116,7 @@ export const SHAPE_MODS = ['shm-hollow', 'shm-dashed', 'shm-w1', 'shm-w3', 'shm-
 export const MAX_SAVED_SHAPES = 200
 const MAX_TEXT = 1000
 const MAX_STROKES = 200
+const MAX_ICONS = 12
 const MAX_INK = 60_000
 const INK_COLORS: Record<string, string> = {
   '': '#e6e4df',
@@ -142,6 +152,11 @@ export function searchSavedShapes(shapes: SavedShape[], query: string): SavedSha
 const escapeText = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+function iconHtml(icon: ShapeIcon): string {
+  const found = NOTE_ICONS.find((i) => i.label === icon.label)
+  return found ? noteIconSvg(found.id, icon.size, icon.color) : ''
+}
+
 /** Carte d'une forme, sans place (posée par l'aperçu) ou à left / top. */
 export function shapeNodeHtml(shape: ShapeStyle, left: number, top: number): string {
   const classes = ['node', 'shape', 'sh-' + shape.type]
@@ -149,13 +164,17 @@ export function shapeNodeHtml(shape: ShapeStyle, left: number, top: number): str
   classes.push(...shape.mods)
   const paragraphs = (text: string): string[] =>
     text.split('\n').map((l) => `<p>${l.trim() ? escapeText(l) : '<br>'}</p>`)
+  const icons = (shape.icons ?? []).map((i) => iconHtml(i)).join('')
   let lines = paragraphs(shape.text)
+  // Icônes au-dessus du texte ; seules si la forme n'en a pas
+  if (icons) lines = [`<p>${icons}</p>`, ...(shape.text.trim() ? lines : [])]
   const count = kit.sections(shape.type)
   if (count) {
     // Classe : titre puis compartiments
     const parts = shape.text.split(/\n?--\n?/)
     const title = (parts[0] || '').replace(/\n/g, ' ').trim()
-    lines = [`<div class="node-title">${title ? escapeText(title) : '<br>'}</div>`]
+    const before = icons ? icons + ' ' : ''
+    lines = [`<div class="node-title">${before}${title ? escapeText(title) : '<br>'}</div>`]
     for (let i = 1; i <= count; i++) {
       lines.push(`<div class="uml-sec">${paragraphs(parts[i] || '').join('')}</div>`)
     }
@@ -206,6 +225,14 @@ export function sanitizeShape(raw: unknown): SavedShape | null {
   if (typeof s.type !== 'string' || !kit.has(s.type) || w === null || h === null) return null
   const paths = s.type === 'ink' ? sanitizeStrokes(s.paths) : undefined
   if (s.type === 'ink' && !paths?.length) return null
+  const icons = (Array.isArray(s.icons) ? s.icons : []).slice(0, MAX_ICONS).flatMap((raw) => {
+    const i = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+    const known = NOTE_ICONS.find((n) => n.label === i.label)
+    if (!known) return []
+    const iconSize = ICON_SIZES.find((z) => z.id === i.size)?.id ?? ''
+    const color = ICON_COLORS.find((c) => c.id === i.color)?.id ?? ''
+    return [{ label: known.label, size: iconSize, color }]
+  })
   const text = typeof s.text === 'string' ? s.text.slice(0, MAX_TEXT) : ''
   const name = (typeof s.name === 'string' ? s.name : '').replace(/\s+/g, ' ').trim().slice(0, 60)
   const id = typeof s.id === 'string' && /^[\w-]{1,40}$/.test(s.id) ? s.id : ''
@@ -221,7 +248,8 @@ export function sanitizeShape(raw: unknown): SavedShape | null {
     color: typeof s.color === 'string' && COLORS.includes(s.color) ? s.color : '',
     mods,
     text,
-    ...(paths ? { paths } : {})
+    ...(paths ? { paths } : {}),
+    ...(icons.length ? { icons } : {})
   }
 }
 
@@ -237,7 +265,7 @@ function sanitizeStrokes(raw: unknown): InkStroke[] {
     if (total > MAX_INK) break
     out.push({
       d: p.d,
-      color: typeof p.color === 'string' && p.color in INK_COLORS ? p.color : '',
+      color: typeof p.color === 'string' && Object.hasOwn(INK_COLORS, p.color) ? p.color : '',
       width: typeof p.width === 'string' && INK_WIDTHS.includes(p.width) ? p.width : '',
       hl: p.hl === true
     })

@@ -329,6 +329,7 @@ describe('formes d’un canvas', () => {
       color: 'blue',
       mods: ['shm-hollow', 'shm-dashed', 'shm-w3'],
       text: 'Bonjour',
+      icons: [],
       name: 'Bonjour'
     })
     press('add')
@@ -444,6 +445,40 @@ describe('formes d’un canvas', () => {
     expect(e.defaultPrevented).toBe(true)
     const at = document.getSelection()!.anchorNode!
     expect(k.querySelector('.uml-sec')!.contains(at)).toBe(true)
+  })
+
+  it('icônes d’une forme décrites par leur nom, hors du texte', () => {
+    const rect = drop('rect')
+    rect.querySelector('p')!.outerHTML =
+      '<p><svg class="ico ico-l r" aria-label="Serveur"></svg></p><p>Salle</p>'
+    document
+      .querySelector('.nf-cv-bar [data-act="save"]')!
+      .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    expect(onSaveShape.mock.calls[0][0]).toMatchObject({
+      text: 'Salle',
+      icons: [{ label: 'Serveur', size: 'l', color: 'r' }]
+    })
+  })
+
+  it('traits et cartes : chacun entraîne l’autre', () => {
+    const strokes = { start: vi.fn(), move: vi.fn() }
+    const both = installCanvasEditor(document, {
+      geometry: geo,
+      onChange,
+      isEnabled: onlyLast(),
+      measure,
+      shapes: createShapeKit(),
+      strokes
+    })
+    const card = canvas().querySelector<HTMLElement>('.red')!
+    both.select([card])
+    both.startGroup(canvas())
+    both.moveGroupBy(10, 20)
+    both.moveGroupBy(30, -500)
+    expect([card.style.left, card.style.top]).toEqual(['54px', '0px'])
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+    expect(strokes.start).toHaveBeenCalledWith(canvas())
+    expect(strokes.move).toHaveBeenLastCalledWith(1, 0)
   })
 
   it('forme redressée : à sa place, une étape d’annulation', () => {

@@ -12,6 +12,7 @@ import { applySavedAppTheme } from './utils/appTheme'
 import { swapVaultSession } from '../../shared/vaultSession'
 import { installCodeTokensResponder } from './utils/codeTokensResponder'
 import { installShapeSaver } from './utils/myShapes'
+import { installPreviewBusy } from './utils/previewBusy'
 import { APP_NAME, AUTHOR_GITHUB, COPYRIGHT } from './utils/credits'
 
 console.info(
@@ -25,6 +26,8 @@ applySavedAppTheme()
 installCodeTokensResponder(window)
 // « Ajouter à Mes formes » depuis un aperçu
 installShapeSaver(window)
+// Échap pendant un dessin dans un aperçu
+installPreviewBusy(window)
 
 // Notes ouvertes et dossiers dépliés : ceux du coffre ouvert (src/shared/vaultSession.ts), avant l'affichage
 async function restoreVaultSession(): Promise<void> {
