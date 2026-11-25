@@ -378,6 +378,62 @@ describe('formes d’un canvas', () => {
     expect(link.getAttribute('class')).toBe('link')
   })
 
+  it('ligne de vie : message vers elle-même, à deux hauteurs ; une autre carte jamais', () => {
+    const a = drop('life')
+    a.style.cssText = 'left: 0px; top: 100px; width: 100px; min-height: 200px;'
+    const link = editor.connect(canvas(), a, 'right', a, 'right', 0.4, 0.7)!
+    expect(link.querySelector('.link-line')!.getAttribute('d')).toMatch(/^M 50 180 C /)
+    expect(link.querySelector('.link-head')!.getAttribute('d')).toMatch(/^M 50 240 /)
+    expect(editor.connect(canvas(), a, 'right', a, 'right', 0.4, 0.4)).toBeNull()
+    const rect = drop('rect')
+    expect(editor.connect(canvas(), rect, 'right', rect, 'left')).toBeNull()
+    // Survit à un recalcul
+    editor.relayout(canvas())
+    expect(link.isConnected).toBe(true)
+    // Cliquable bien qu'elle soit dans la boîte de la ligne de vie
+    const n = link
+      .querySelector('.link-line')!
+      .getAttribute('d')!
+      .match(/-?[0-9.]+/g)!
+      .map(Number)
+    a.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        clientX: (n[0] + 3 * n[2] + 3 * n[4] + n[6]) / 8,
+        clientY: (n[1] + 3 * n[3] + 3 * n[5] + n[7]) / 8
+      })
+    )
+    expect(document.querySelector('.nf-cv-link')).not.toBeNull()
+  })
+
+  it('flèche qui vient d’être tirée : Retour arrière la laisse, Suppr l’efface', () => {
+    const a = drop('rect')
+    const b = drop('rect')
+    b.style.left = '600px'
+    const key = (k: string): void => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true }))
+    }
+    const pull = (): void => {
+      const box = measure(b)
+      a.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
+      document
+        .querySelector('.nf-cv-handle[data-side="right"]')!
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+      window.dispatchEvent(
+        new PointerEvent('pointerup', { clientX: box.x + 5, clientY: box.y + 20 })
+      )
+    }
+    pull()
+    expect(document.querySelectorAll('g.link')).toHaveLength(1)
+    key('Backspace')
+    expect(document.querySelectorAll('g.link')).toHaveLength(1)
+    expect(document.querySelector('.nf-cv-link')).toBeNull()
+    pull()
+    key('Delete')
+    expect(document.querySelectorAll('g.link')).toHaveLength(0)
+  })
+
   it('texte d’une flèche : du texte, jamais du HTML', () => {
     const link = editor.connect(canvas(), drop('rect'), 'right', drop('rect'), 'left')!
     editor.setLinkText(link, 'mid', '<img src=x>')

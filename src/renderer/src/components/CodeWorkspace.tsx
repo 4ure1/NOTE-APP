@@ -588,6 +588,8 @@ export const prepareHtmlPreview = (
           var isUndo = k === 'z' && !e.shiftKey;
           var isRedo = k === 'y' || (k === 'z' && e.shiftKey);
           if (!isUndo && !isRedo) return;
+          // Champ de l'interface (texte d'une flèche, recherche d'icône) : il a sa propre annulation
+          if (e.target && e.target.nodeName === 'INPUT' && e.target.closest('[data-injected-preview-helpers]')) return;
           e.preventDefault();
           e.stopImmediatePropagation();
           if (snippetSession) endSnippetSession(false);
@@ -631,6 +633,7 @@ export const prepareHtmlPreview = (
           grow: function(canvas) { canvasEditor.grow(canvas); },
           onSaveShape: function(shape) { window.parent.postMessage({ type: 'NF_SAVE_SHAPE', shape: shape }, '*'); },
           hasCards: function() { return canvasEditor.selected().length > 0; },
+          deleteCards: function() { canvasEditor.removeSelected(); },
           inChosenCard: function(target) { return canvasEditor.selected().some(function(c) { return c.contains(target); }); },
           cards: {
             start: function(canvas) { canvasEditor.startGroup(canvas); },

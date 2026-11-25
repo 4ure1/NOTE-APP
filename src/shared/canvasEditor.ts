@@ -69,6 +69,8 @@ export interface CanvasEditor {
   ): Element | null
   /** Agrandit le canvas pour que tout y tienne. */
   grow(canvas: Element): void
+  /** Supprime les cartes sélectionnées (l'appelant note l'annulation). */
+  removeSelected(): void
   /** Cartes sélectionnées entraînées par des traits : début, puis décalages depuis le début. */
   startGroup(canvas: Element): void
   moveGroupBy(dx: number, dy: number): void
@@ -417,7 +419,9 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     fromAt?: number,
     toAt?: number
   ): Element | null {
-    if (fromNode === toNode) return null
+    // Seule une ligne de vie s'adresse à elle-même, à deux hauteurs différentes
+    const self = fromNode === toNode
+    if (self && (!isLife(fromNode) || fromAt === undefined || fromAt === toAt)) return null
     const fromId = idOf(canvas, fromNode)
     const toId = idOf(canvas, toNode)
     const fromValue = geo.formatEnd({ node: fromId, side: fromSide, at: fromAt })
@@ -1347,7 +1351,11 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     const h = linkBar.offsetHeight || 66
     const right = canvas.scrollLeft + (canvas.clientWidth || mx + w)
     const left = Math.max(canvas.scrollLeft + 4, Math.min(mx - w / 2, right - w - 4))
-    const boxes = nodesOf(canvas).map(measure)
+    // Ligne de vie : seul son en-tête compte, le reste de sa boîte est vide
+    const boxes = nodesOf(canvas).map((n) => {
+      const b = measure(n)
+      return isLife(n) ? { x: b.x, y: b.y, w: b.w, h: Math.min(b.h, 40) } : b
+    })
     const last = Math.max(4, (canvas.clientHeight || my + h + 40) - h - 4)
     let best = Infinity
     let top = 4
@@ -1761,6 +1769,18 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     }
     // Forme : la tirer par n'importe où la déplace ; un simple clic place le curseur dans son texte
     const form = target.closest('.canvas > .node.shape')
+    // Ligne de vie : sa boîte est presque vide, les messages qui la traversent restent cliquables
+    if (form && e.button === 0 && isLife(form)) {
+      const owner = form.parentElement!
+      const message = linkAt(owner, local(owner, e))
+      if (message) {
+        e.preventDefault()
+        ensureUi(owner)
+        freshLink = null
+        selectLink(message)
+        return
+      }
+    }
     if (
       form &&
       e.button === 0 &&
@@ -1782,16 +1802,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     if (chosen.length && !e.shiftKey) setChosen([])
     if (canvas && !target.closest('.node')) {
       const p = local(canvas, e)
-      let best: Element | null = null
-      let bestDist = 9
-      linksOf(canvas).forEach((l) => {
-        const line = Array.from(l.children).find((c) => c.classList.contains('link-line'))
-        const d = line ? geo.distanceToLine(line.getAttribute('d') || '', p) : Infinity
-        if (d < bestDist) {
-          bestDist = d
-          best = l
-        }
-      })
+      const best = linkAt(canvas, p)
       if (best) {
         e.preventDefault()
         ensureUi(canvas)
@@ -1810,13 +1821,43 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     if (selectedLink) selectLink(null)
   }
 
+  /** Flèche la plus proche d'un point (8 px au plus). */
+  function linkAt(canvas: Element, p: CanvasPoint): Element | null {
+    let best: Element | null = null
+    let bestDist = 9
+    linksOf(canvas).forEach((l) => {
+      const line = Array.from(l.children).find((c) => c.classList.contains('link-line'))
+      const d = line ? geo.distanceToLine(line.getAttribute('d') || '', p) : Infinity
+      if (d < bestDist) {
+        bestDist = d
+        best = l
+      }
+    })
+    return best
+  }
+
+  /** Carte visée ; une ligne de vie peut se viser elle-même, assez loin au-dessus ou au-dessous. */
+  function linkTarget(
+    d: { canvas: Element; node: Element; side?: CanvasSide; at?: number },
+    p: CanvasPoint
+  ): Element | null {
+    const other = targetAt(d.canvas, p, d.node)
+    if (other || d.at === undefined || !isLife(d.node)) return other
+    const b = measure(d.node)
+    if (!geo.contains(b, p, 14)) return null
+    return Math.abs(lifeAt(d.node, p.y) - d.at) * b.h >= 20 ? d.node : null
+  }
+
   /** Où arrive une flèche lâchée sur une carte ; sur une ligne de vie, à la hauteur de la souris. */
   function endOn(
     target: Element,
     from: CanvasPoint,
-    p: CanvasPoint
+    p: CanvasPoint,
+    d: { node: Element; side?: CanvasSide }
   ): { side: CanvasSide; at?: number } {
     const box = measure(target)
+    // Message vers soi-même : repart et revient du même côté
+    if (target === d.node && d.side) return { side: d.side, at: lifeAt(target, p.y) }
     if (!isLife(target)) return { side: geo.nearestSide(box, p) }
     // Presque à la hauteur du départ : message bien horizontal
     const y = Math.abs(p.y - from.y) < 14 ? from.y : p.y
@@ -1926,11 +1967,11 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       } else if (d.kind === 'link' && d.side) {
         const p = local(d.canvas, e)
         const from = anchorOf(d.node, d.side, d.at)
-        const target = targetAt(d.canvas, p, d.node)
+        const target = linkTarget(d, p)
         let path
         if (target) {
           const box = measure(target)
-          const end = endOn(target, from, p)
+          const end = endOn(target, from, p, d)
           path = geo.linkPath(
             from,
             d.side,
@@ -2119,10 +2160,10 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     if (d.kind === 'link' && d.side) {
       clearTemp(true)
       const p = local(d.canvas, e)
-      const target = targetAt(d.canvas, p, d.node)
+      const target = linkTarget(d, p)
       if (target) {
         before()
-        const end = endOn(target, anchorOf(d.node, d.side, d.at), p)
+        const end = endOn(target, anchorOf(d.node, d.side, d.at), p, d)
         const made = connect(d.canvas, d.node, d.side, target, end.side, d.at, end.at)
         if (made) selectLink(made)
         freshLink = made
@@ -2256,6 +2297,10 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     dropNode,
     current,
     addShape,
+    removeSelected: () => {
+      chosen.slice().forEach(removeNode)
+      setChosen([])
+    },
     startGroup,
     moveGroupBy,
     grow: growCanvas,

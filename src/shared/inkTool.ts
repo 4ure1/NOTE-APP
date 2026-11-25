@@ -30,6 +30,8 @@ export interface InkToolOptions {
   onSaveShape?: (shape: Record<string, unknown>) => void
   /** Des cartes sont aussi sélectionnées (Suppr et les flèches les concernent aussi). */
   hasCards?: () => boolean
+  /** Supprime les cartes sélectionnées, sans étape d'annulation de plus. */
+  deleteCards?: () => void
   /** Cet élément est dans une carte sélectionnée. */
   inChosenCard?: (target: Element) => boolean
   /** Cartes sélectionnées déplacées avec les traits (start puis décalages depuis le début). */
@@ -42,7 +44,8 @@ export interface InkToolOptions {
   onState?: (busy: boolean) => void
 }
 
-export type InkMode = 'select' | 'pen' | 'hl' | 'erase'
+/** 'erase' efface un trait entier, 'cut' seulement ce qu'elle touche. */
+export type InkMode = 'select' | 'pen' | 'hl' | 'erase' | 'cut'
 
 export interface InkTool {
   start(canvas: Element): void
@@ -96,7 +99,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
   let gesture:
     | null
     | { kind: 'draw'; canvas: Element; points: InkPoint[]; line: Element }
-    | { kind: 'erase'; canvas: Element; removed: boolean }
+    | { kind: 'erase'; canvas: Element; removed: boolean; last: InkPoint }
     | { kind: 'move'; canvas: Element; from: InkPoint; moved: boolean } = null
 
   // ---------- Note ----------
@@ -275,9 +278,18 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     button(
       b,
       'mode:erase',
-      'Gomme',
+      'Gomme : efface un trait entier',
       icon('<path d="M8 20l-4.5-4.5a1.5 1.5 0 0 1 0-2L13 4l7 7-9 9zM8 9l7 7M8 20h12"/>'),
       mode === 'erase'
+    )
+    button(
+      b,
+      'mode:cut',
+      'Gomme précise : efface seulement ce qu’elle touche',
+      icon(
+        '<path d="M8 17l-3-3a1.4 1.4 0 0 1 0-2l7-7 6 6-7 6zM9 9l5.5 5.5M4 21h3M10 21h2M15 21h5"/>'
+      ),
+      mode === 'cut'
     )
     rule(b)
     dots(b, color)
@@ -335,7 +347,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
       overlay.style.width = c.scrollWidth > c.clientWidth + 1 ? c.scrollWidth + 'px' : '100%'
       overlay.style.height = c.clientHeight + 'px'
       overlay.style.display = mode === 'select' ? 'none' : 'block'
-      overlay.style.cursor = mode === 'erase' ? 'cell' : 'crosshair'
+      overlay.style.cursor = mode === 'erase' || mode === 'cut' ? 'cell' : 'crosshair'
     }
     drawChosen()
   }
@@ -381,7 +393,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     if (canvas && canvas !== target) stop()
     canvas = target
     canvasIndex = Array.from(doc.querySelectorAll('.canvas')).indexOf(target)
-    if (mode === 'select' || mode === 'erase') mode = 'pen'
+    if (mode !== 'hl') mode = 'pen'
     setChosen([], null)
     attach()
     report()
@@ -566,6 +578,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
     options.beforeChange()
     chosen.forEach(removeStroke)
     setChosen([], null)
+    if (options.hasCards && options.hasCards() && options.deleteCards) options.deleteCards()
     options.onChange()
   }
 
@@ -588,6 +601,31 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
   function eraseAt(target: Element, p: InkPoint): void {
     const g = gesture
     if (!g || g.kind !== 'erase') return
+    if (mode === 'cut') {
+      strokesOf(target).forEach((s) => {
+        const half = s.classList.contains('ihl') ? 8 : 2
+        if (kit.distance(dOf(s), p) > 7 + half + 20) return
+        const left = kit.cut(dOf(s), p, 7 + half)
+        if (!left) return
+        if (!g.removed) options.beforeChange()
+        g.removed = true
+        if (!left.length) {
+          removeStroke(s)
+          return
+        }
+        s.setAttribute('d', left[0])
+        let after: Element = s
+        left.slice(1).forEach((d) => {
+          const rest = s.cloneNode(false) as Element
+          rest.setAttribute('d', d)
+          const gap = doc.createTextNode('\n    ')
+          after.parentNode!.insertBefore(gap, after.nextSibling)
+          after.parentNode!.insertBefore(rest, gap.nextSibling)
+          after = rest
+        })
+      })
+      return
+    }
     for (let hit = strokeAt(target, p, 6); hit; hit = strokeAt(target, p, 6)) {
       if (!g.removed) options.beforeChange()
       g.removed = true
@@ -604,7 +642,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
       setChosen([], null)
     } else if (name === 'color') {
       color = value
-      if (mode === 'erase' || mode === 'select') mode = 'pen'
+      if (mode !== 'hl') mode = 'pen'
     } else if (name === 'width') {
       width = value
       if (mode !== 'pen') mode = 'pen'
@@ -650,8 +688,8 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
       if (e.button !== 0) return
       const p = local(canvas, e)
       capture(overlay, e)
-      if (mode === 'erase') {
-        gesture = { kind: 'erase', canvas, removed: false }
+      if (mode === 'erase' || mode === 'cut') {
+        gesture = { kind: 'erase', canvas, removed: false, last: p }
         eraseAt(canvas, p)
         return
       }
@@ -707,8 +745,18 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
         if (Math.hypot(p.x - last.x, p.y - last.y) >= 1.5) g.points.push(p)
       })
       g.line.setAttribute('d', kit.toPath(g.points))
-    } else if (g.kind === 'erase') eraseAt(g.canvas, local(g.canvas, e))
-    else {
+    } else if (g.kind === 'erase') {
+      // Geste rapide : rien n'est sauté entre deux mesures
+      const p = local(g.canvas, e)
+      const steps = Math.max(1, Math.ceil(Math.hypot(p.x - g.last.x, p.y - g.last.y) / 5))
+      for (let k = 1; k <= steps; k++) {
+        eraseAt(g.canvas, {
+          x: g.last.x + ((p.x - g.last.x) * k) / steps,
+          y: g.last.y + ((p.y - g.last.y) * k) / steps
+        })
+      }
+      g.last = p
+    } else {
       const p = local(g.canvas, e)
       const dx = p.x - g.from.x
       const dy = p.y - g.from.y
@@ -800,8 +848,7 @@ export function installInkTool(doc: Document, options: InkToolOptions): InkTool 
       return
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
-      // Cartes sélectionnées avec les traits : l'éditeur de canvas les supprime ensuite
-      if (!options.hasCards || !options.hasCards()) stopEvent(e)
+      stopEvent(e)
       deleteChosen()
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) setChosen([], null)
   }

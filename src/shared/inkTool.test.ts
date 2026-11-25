@@ -38,6 +38,23 @@ describe('calculs du dessin', () => {
     expect(kit.toPath([])).toBe('')
   })
 
+  it('gomme précise : coupe en deux, raccourcit, efface, ou laisse intact', () => {
+    const line = 'M 0 0 L 100 0'
+    expect(kit.cut(line, { x: 50, y: 40 }, 8)).toBeNull()
+    const two = kit.cut(line, { x: 50, y: 0 }, 10)!
+    expect(two).toHaveLength(2)
+    const [a, b] = two.map((d) => kit.box(d))
+    expect(a.x).toBe(0)
+    expect(a.w).toBeGreaterThan(35)
+    expect(a.w).toBeLessThanOrEqual(40)
+    expect(b.x + b.w).toBe(100)
+    expect(kit.cut(line, { x: 0, y: 0 }, 10)).toHaveLength(1)
+    expect(kit.cut('M 0 0 L 6 0', { x: 3, y: 0 }, 10)).toEqual([])
+    const curve = kit.cut('M 0 0 Q 50 80 100 0 L 140 0', { x: 120, y: 0 }, 8)!
+    expect(curve).toHaveLength(2)
+    expect(kit.distance(curve[0], { x: 50, y: 40 })).toBeLessThan(2)
+  })
+
   it('redresser : rond, rectangle, triangle, ligne presque droite', () => {
     expect(kit.straighten(ring(100, 100, 50, 30))).toMatchObject({ kind: 'shape', type: 'ellipse' })
     const path = (pts: number[][]): InkPoint[] => pts.map(([x, y]) => ({ x, y }))
@@ -183,6 +200,29 @@ describe('outil de dessin', () => {
       { x: 251, y: 251 }
     ])
     expect(beforeChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('gomme précise : le trait devient deux traits de même style, en une étape', () => {
+    tool.start(canvas())
+    press('color:red')
+    drag(layer(), [
+      { x: 10, y: 50 },
+      { x: 200, y: 50 }
+    ])
+    press('mode:cut')
+    beforeChange.mockClear()
+    drag(layer(), [
+      { x: 100, y: 20 },
+      { x: 100, y: 90 }
+    ])
+    expect(strokes()).toEqual(['ink red', 'ink red'])
+    expect(beforeChange).toHaveBeenCalledTimes(1)
+    // À côté des traits : rien
+    drag(layer(), [
+      { x: 100, y: 200 },
+      { x: 120, y: 220 }
+    ])
+    expect(beforeChange).toHaveBeenCalledTimes(1)
   })
 
   it('redresser : une forme à la place du trait', () => {

@@ -196,7 +196,7 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   `data-from="6:right@0.3"`. Barre d'une flèche : ses champs arrêtent tous leurs événements (`onFieldEvent`). Un élément de barre `node: true` porte un canvas complet ; dans un canvas
   (`canvasEditor.current()`), seule sa carte est posée. Bibliothèque et « Mes formes » : `src/shared/noteShapes.ts`
   (données, jamais du HTML), `.snippets/shapes.json` par coffre (`src/main/shapesStore.ts`), message `NF_SAVE_SHAPE`.
-- Dessin à main levée : `svg.canvas-ink > path.ink` (couleur, `iw2` / `iw6`, `ihl`) en fin de canvas ; calculs dans `inkKit.ts`,
+- Dessin à main levée : `svg.canvas-ink > path.ink` (couleur, `iw2` / `iw6`, `ihl`) en fin de canvas (gomme entière ou précise, `cut`) ; calculs dans `inkKit.ts`,
   outil dans `inkTool.ts` (autonomes), installé avant les autres outils dont il arrête les événements ; message `NF_DRAW`.
   Tout remplacement du `<body>` (annulation) doit être suivi de `inkTool.refresh()`. « Agrandir » vise le canvas par une
   feuille d'aide (`nth-child`), rien n'est posé sur la note. Échap : l'aperçu prévient l'app (`NF_BUSY`, `utils/previewBusy.ts`)

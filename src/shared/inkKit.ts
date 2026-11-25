@@ -30,6 +30,8 @@ export interface InkKit {
   points(d: string): InkPoint[]
   translate(d: string, dx: number, dy: number): string
   distance(d: string, p: InkPoint): number
+  /** Ce qui reste d'un tracé une fois gommé autour d'un point ; null s'il n'est pas touché. */
+  cut(d: string, p: InkPoint, radius: number): string[] | null
   box(d: string): InkBox
   /** Forme nette la plus proche d'un tracé fait à la main ; null s'il n'y ressemble pas. */
   straighten(points: InkPoint[]): Straightened | null
@@ -105,6 +107,63 @@ export function createInkKit(): InkKit {
     return best
   }
 
+  /** Points rapprochés (3 px au plus) le long d'un tracé M, Q, L. */
+  function flatten(d: string): InkPoint[] {
+    const out: InkPoint[] = []
+    const tokens = d.match(/[MQL]|-?\d+(?:\.\d+)?/g) || []
+    let at: InkPoint = { x: 0, y: 0 }
+    let i = 0
+    const read = (): InkPoint => ({ x: Number(tokens[i++]), y: Number(tokens[i++]) })
+    const along = (length: number, f: (t: number) => InkPoint): void => {
+      const steps = Math.max(1, Math.ceil(length / 3))
+      for (let k = 1; k <= steps; k++) out.push(f(k / steps))
+    }
+    while (i < tokens.length) {
+      const c = tokens[i++]
+      const a = at
+      if (c === 'M') {
+        at = read()
+        out.push(at)
+      } else if (c === 'L') {
+        const b = read()
+        along(Math.hypot(b.x - a.x, b.y - a.y), (t) => ({
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t
+        }))
+        at = b
+      } else if (c === 'Q') {
+        const q = read()
+        const b = read()
+        const length = Math.hypot(q.x - a.x, q.y - a.y) + Math.hypot(b.x - q.x, b.y - q.y)
+        along(length, (t) => ({
+          x: (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * q.x + t * t * b.x,
+          y: (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * q.y + t * t * b.y
+        }))
+        at = b
+      }
+    }
+    return out
+  }
+
+  function cut(d: string, p: InkPoint, radius: number): string[] | null {
+    const runs: InkPoint[][] = []
+    let run: InkPoint[] = []
+    let touched = false
+    flatten(d).forEach((q) => {
+      if (Math.hypot(q.x - p.x, q.y - p.y) > radius) {
+        run.push(q)
+        return
+      }
+      touched = true
+      if (run.length) runs.push(run)
+      run = []
+    })
+    if (!touched) return null
+    if (run.length) runs.push(run)
+    // Un reste d'un seul point ne se verrait que comme une poussière
+    return runs.filter((r) => r.length > 1).map((r) => toPath(simplify(r, 0.3)))
+  }
+
   function boxOf(list: InkPoint[]): InkBox {
     if (!list.length) return { x: 0, y: 0, w: 0, h: 0 }
     let left = Infinity
@@ -157,6 +216,7 @@ export function createInkKit(): InkKit {
     points,
     translate,
     distance,
+    cut,
     box: (d) => boxOf(points(d)),
     straighten
   }
