@@ -28,6 +28,9 @@ import { createAutoPairs } from '../utils/autoPairs'
 import { createCanvasGeometry } from '../utils/canvasGeometry'
 import { installCanvasEditor } from '../utils/canvasEditor'
 import { createShapeKit } from '../utils/shapeKit'
+import { createInkKit } from '../utils/inkKit'
+import { installInkTool } from '../utils/inkTool'
+import { createIconPicker } from '../utils/iconPicker'
 import { installBlockDrag } from '../utils/blockDrag'
 import { createUndoHistory } from '../utils/undoHistory'
 import { installTableTools } from '../utils/tableTools'
@@ -39,7 +42,7 @@ import { setInsertBarOpen, useInsertBar } from '../utils/insertBar'
 import { findInsertSnippet, type InsertItem } from '../utils/insertItems'
 import { getSnippetBodyText } from '../utils/snippetEngine'
 import { createPreviewInsert } from '../utils/previewInsert'
-import { ICON_COLORS, ICON_SIZES } from '../utils/noteIcons'
+import { ICON_COLORS, ICON_SIZES, NOTE_ICONS } from '../utils/noteIcons'
 import { createCodeColors } from '../utils/codeColors'
 import { CODE_LANGUAGES } from '../utils/codeLanguages'
 import { sanitizePastedHtml } from '../utils/pasteSanitize'
@@ -495,6 +498,10 @@ export const prepareHtmlPreview = (
         var installCanvasEditor = ${installCanvasEditor.toString()};
         // Formes d'un canvas : src/shared/shapeKit.ts (fonction autonome)
         var createShapeKit = ${createShapeKit.toString()};
+        // Dessin à main levée : src/shared/inkKit.ts et inkTool.ts ; choix d'une icône : iconPicker.ts
+        var createInkKit = ${createInkKit.toString()};
+        var installInkTool = ${installInkTool.toString()};
+        var createIconPicker = ${createIconPicker.toString()};
         // Accroche aux voisins, rangement : src/shared/snapping.ts (fonction autonome)
         var createSnapping = ${createSnapping.toString()};
         var snapping = createSnapping();
@@ -513,6 +520,15 @@ export const prepareHtmlPreview = (
         var createCodeColors = ${createCodeColors.toString()};
         // Insertion depuis la barre de l'app (clic, glisser) : src/shared/previewInsert.ts
         var createPreviewInsert = ${createPreviewInsert.toString()};
+        var noteIcons = ${JSON.stringify(NOTE_ICONS)};
+        // Icônes par le menu « / » : /ico-serveur…
+        var iconSnippets = noteIcons.map(function(i) {
+          return {
+            id: 'ico-' + i.id, prefix: 'ico-' + i.id, name: i.label, scope: 'html', category: 'Icônes',
+            description: 'Icône : ' + i.words,
+            body: ['<svg class="ico" viewBox="0 0 24 24" role="img" aria-label="' + i.label + '">' + i.body + '</svg>']
+          };
+        });
         var noteIconOptions = ${JSON.stringify({ sizes: ICON_SIZES, colors: ICON_COLORS })};
         var codeLanguages = ${JSON.stringify(CODE_LANGUAGES)};
         // Collage riche nettoyé : src/shared/pasteSanitize.ts (fonction autonome)
@@ -582,16 +598,43 @@ export const prepareHtmlPreview = (
           e.stopImmediatePropagation();
           if (snippetSession) endSnippetSession(false);
           closeSnippetMenu();
-          if (isUndo ? undoHistory.undo() : undoHistory.redo()) emitDocChange();
+          if (isUndo ? undoHistory.undo() : undoHistory.redo()) { inkTool.refresh(); emitDocChange(); }
         }, true);
         window.addEventListener('pointerdown', function() { undoHistory.breakGroup(); }, true);
         // Position du curseur quand Flèche droite a armé la sortie d'une coloration
         var exitArmedAt = null;
+        function undoNow() {
+          if (undoHistory.undo()) { inkTool.refresh(); emitDocChange(); }
+        }
+        var iconPicker = createIconPicker(document, { icons: noteIcons, sizes: noteIconOptions.sizes, colors: noteIconOptions.colors });
+        function pickIconFor(target, x, y, size) {
+          iconPicker.open(x, y, function(html) {
+            if (!target.isConnected) return;
+            recordUndo('edit');
+            undoPaused = true;
+            try { previewInsert.putIcon(target, html); } finally { undoPaused = false; }
+            emitDocChange();
+          }, size);
+        }
+        // Dessin : installé avant les autres outils, dont il arrête les événements quand il est actif
+        var inkTool = installInkTool(document, {
+          kit: createInkKit(),
+          isEnabled: function() { return isLiveEditEnabled; },
+          beforeChange: function() { recordUndo('edit'); },
+          onChange: emitDocChange,
+          undo: undoNow,
+          addShape: function(canvas, spec) { canvasEditor.addShape(canvas, spec); },
+          grow: function(canvas) { canvasEditor.grow(canvas); },
+          onSaveShape: function(shape) { window.parent.postMessage({ type: 'NF_SAVE_SHAPE', shape: shape }, '*'); },
+          hasCards: function() { return canvasEditor.selected().length > 0; }
+        });
         // Cartes et flèches des .canvas : écouteurs posés avant ceux de l'aperçu (Suppr sur une flèche)
         var canvasEditor = installCanvasEditor(document, {
           geometry: createCanvasGeometry(),
           snapping: snapping,
           shapes: createShapeKit(),
+          onPickIcon: function(node, x, y) { pickIconFor(node, x, y, node.classList.contains('shape') ? 'l' : ''); },
+          onMarquee: function(canvas, area, additive) { inkTool.selectIn(canvas, area, additive); },
           onSaveShape: function(shape) { window.parent.postMessage({ type: 'NF_SAVE_SHAPE', shape: shape }, '*'); },
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
@@ -606,6 +649,7 @@ export const prepareHtmlPreview = (
         });
         var tableTools = installTableTools(document, {
           icons: noteIconOptions,
+          onAddIcon: function(target, x, y) { pickIconFor(target, x, y, ''); },
           style: noteStyle,
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
@@ -643,7 +687,9 @@ export const prepareHtmlPreview = (
           drop: blockDrag,
           dropInCanvas: function(canvas, at, content) { canvasEditor.dropNode(canvas, at, content); },
           currentCanvas: function() { return canvasEditor.current(); },
-          enterCanvas: function(canvas) { canvasEditor.enter(canvas); }
+          enterCanvas: function(canvas) { canvasEditor.enter(canvas); },
+          selectedCards: function() { return canvasEditor.selected(); },
+          cardChanged: function(node) { canvasEditor.changed(node); }
         });
 
         // Pas d'envoi au blur : quitter l'aperçu ne doit jamais enregistrer la note.
@@ -735,7 +781,9 @@ export const prepareHtmlPreview = (
           var usable = snippetsData.filter(function(s) {
             return !s.scope || s.scope === 'all' || s.scope === 'html';
           });
-          return rankSnippets(generated.concat(usable), q);
+          // Les icônes n'encombrent pas le menu tant qu'on n'a pas tapé quelques lettres
+          var icons = String(q || '').length >= 3 ? iconSnippets.filter(function(s) { return !knownPrefixes[s.prefix]; }) : [];
+          return rankSnippets(generated.concat(usable, icons), q);
         }
 
         function highlightMatch(text, q) {
@@ -1958,7 +2006,7 @@ export const prepareHtmlPreview = (
           } else {
             // Annuler du menu contextuel : passe par notre historique
             e.preventDefault();
-            if (type === 'historyUndo' ? undoHistory.undo() : undoHistory.redo()) emitDocChange();
+            if (type === 'historyUndo' ? undoHistory.undo() : undoHistory.redo()) { inkTool.refresh(); emitDocChange(); }
             return;
           }
           // Retour arrière entre ( et ) : la fermante part aussi (src/shared/autoPairs.ts)
@@ -2434,6 +2482,15 @@ export const prepareHtmlPreview = (
             if (event.data.item) previewInsert.insert(event.data.item);
           } else if (event.data.type === 'NF_INSERT_DRAG' && event.source === window.parent) {
             if (event.data.item) previewInsert.drag(event.data.phase, event.data.x, event.data.y, event.data.item);
+          } else if (event.data.type === 'NF_DRAW' && event.source === window.parent) {
+            if (inkTool.isActive()) inkTool.stop();
+            else {
+              var drawCanvas = previewInsert.openCanvas();
+              if (drawCanvas) {
+                inkTool.start(drawCanvas);
+                drawCanvas.scrollIntoView({ block: 'nearest' });
+              }
+            }
           } else if (event.data.type === 'NF_SHAPE_SAVED' && event.source === window.parent) {
             canvasEditor.shapeSaved(event.data.done === true);
           } else if (event.data.type === 'NF_CODE_TOKENS' && event.source === window.parent) {

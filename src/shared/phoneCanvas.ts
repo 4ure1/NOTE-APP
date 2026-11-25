@@ -27,6 +27,12 @@ export function canvasContentWidth(canvas: Element): number {
       if (i % 2 === 0) right = Math.max(right, parseFloat(n) - MARGIN)
     })
   })
+  canvas.querySelectorAll('.canvas-ink .ink').forEach((path) => {
+    const numbers = (path.getAttribute('d') || '').match(/-?\d+(\.\d+)?/g) || []
+    numbers.forEach((n, i) => {
+      if (i % 2 === 0) right = Math.max(right, parseFloat(n))
+    })
+  })
   return right ? Math.ceil(right + MARGIN) : 0
 }
 

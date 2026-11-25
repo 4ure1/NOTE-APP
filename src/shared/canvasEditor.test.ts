@@ -1,11 +1,17 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { createCanvasGeometry, type CanvasBox } from './canvasGeometry'
+import { createCanvasGeometry, type CanvasBox, type LinkKind } from './canvasGeometry'
 import { installCanvasEditor } from './canvasEditor'
 import { cleanPreviewDocument } from './previewClean'
 import { createShapeKit } from './shapeKit'
 import { SHAPE_GROUPS, shapeCanvasHtml, styleOfModel } from './noteShapes'
 
 const geo = createCanvasGeometry()
+// Les éditeurs des tests précédents écoutent encore la fenêtre : seul le dernier est actif
+let generation = 0
+const onlyLast = (): (() => boolean) => {
+  const mine = ++generation
+  return () => mine === generation
+}
 
 describe('createCanvasGeometry', () => {
   const box: CanvasBox = { x: 100, y: 50, w: 200, h: 100 }
@@ -57,6 +63,25 @@ describe('createCanvasGeometry', () => {
     )
   })
 
+  it('sortes de flèches : le trait s’arrête à la base de la pointe', () => {
+    const of = (kind: LinkKind): ReturnType<typeof geo.linkPath> =>
+      geo.linkPath({ x: 0, y: 0 }, 'right', { x: 300, y: 0 }, 'left', undefined, kind)
+    expect(of('').line).toMatch(/ 289 0$/)
+    expect(of('plain')).toMatchObject({ head: '' })
+    expect(of('plain').line).toMatch(/ 300 0$/)
+    expect(of('inherit').head).toBe('M 300 0 L 284 -9 L 284 9 Z')
+    expect(of('depend').head).not.toContain('Z')
+    expect(of('compo').line).toMatch(/ 278 0$/)
+    expect(of('compo').head.split('L')).toHaveLength(4)
+    expect(of('aggr').to).toEqual({ x: 272, y: -7, align: 'end' })
+  })
+
+  it('hauteur d’un message : lue et écrite ; une valeur folle est ignorée', () => {
+    expect(geo.parseEnd('3:left@0.25')).toEqual({ node: '3', side: 'left', at: 0.25 })
+    expect(geo.parseEnd('3:left@9')).toEqual({ node: '3', side: 'left' })
+    expect(geo.formatEnd({ node: '3', side: 'left', at: 0.25 })).toBe('3:left@0.25')
+  })
+
   it('lecture et écriture des extrémités', () => {
     expect(geo.parseEnd('3:right')).toEqual({ node: '3', side: 'right' })
     expect(geo.parseEnd('a:b:left')).toEqual({ node: 'a:b', side: 'left' })
@@ -101,7 +126,7 @@ describe('installCanvasEditor', () => {
     editor = installCanvasEditor(document, {
       geometry: geo,
       onChange,
-      isEnabled: () => true,
+      isEnabled: onlyLast(),
       measure
     })
   })
@@ -203,7 +228,7 @@ describe('installCanvasEditor', () => {
     const ed = rebuilt(document, {
       geometry: rebuiltGeo(),
       onChange,
-      isEnabled: () => true,
+      isEnabled: onlyLast(),
       measure
     })
     expect(ed.connect(canvas(), node('1'), 'bottom', node('2'), 'top')).not.toBeNull()
@@ -247,7 +272,7 @@ describe('formes d’un canvas', () => {
     editor = installCanvasEditor(document, {
       geometry: geo,
       onChange,
-      isEnabled: () => true,
+      isEnabled: onlyLast(),
       measure,
       shapes: createShapeKit(),
       onSaveShape
@@ -329,6 +354,124 @@ describe('formes d’un canvas', () => {
     }
     expect(back(0)).toBe(true)
     expect(back(1)).toBe(false)
+  })
+
+  it('lien entre classes : simple trait, puis sorte, sens et textes', () => {
+    const k = drop('klass')
+    const i = drop('iface')
+    const link = editor.connect(canvas(), k, 'right', i, 'left')!
+    expect(link.getAttribute('class')).toBe('link lk-plain')
+    expect(link.querySelector('.link-head')).toBeNull()
+    editor.setKind(link, 'realize')
+    expect(link.getAttribute('class')).toBe('link lk-realize')
+    expect(link.querySelector('.link-head')!.getAttribute('d')).toMatch(/ Z$/)
+    editor.setLinkText(link, 'from', ' 1 ')
+    editor.setLinkText(link, 'to', '0..*')
+    editor.flipLink(link)
+    expect(link.getAttribute('data-from')).toBe(i.dataset.node + ':left')
+    expect(link.querySelector('.link-from')!.textContent).toBe('0..*')
+    expect(link.querySelectorAll('text')).toHaveLength(2)
+    editor.setLinkText(link, 'from', '   ')
+    expect(link.querySelectorAll('text')).toHaveLength(1)
+    editor.setKind(link, '')
+    expect(link.getAttribute('class')).toBe('link')
+  })
+
+  it('texte d’une flèche : du texte, jamais du HTML', () => {
+    const link = editor.connect(canvas(), drop('rect'), 'right', drop('rect'), 'left')!
+    editor.setLinkText(link, 'mid', '<img src=x>')
+    expect(link.querySelector('img')).toBeNull()
+    expect(link.querySelector('.link-mid')!.textContent).toBe('<img src=x>')
+  })
+
+  it('message entre lignes de vie, à sa hauteur, qui suit les déplacements', () => {
+    const a = drop('life')
+    const b = drop('life')
+    a.style.cssText = 'left: 0px; top: 100px; width: 100px; min-height: 200px;'
+    b.style.cssText = 'left: 300px; top: 100px; width: 100px; min-height: 200px;'
+    const link = editor.connect(canvas(), a, 'right', b, 'left', 0.5, 0.5)!
+    expect(link.getAttribute('data-from')).toBe(a.dataset.node + ':right@0.5')
+    expect(link.querySelector('.link-line')!.getAttribute('d')).toMatch(/^M 50 200 C .* 339 200$/)
+    b.style.left = '400px'
+    editor.relayout(canvas())
+    expect(link.querySelector('.link-line')!.getAttribute('d')).toMatch(/439 200$/)
+    // Deux messages à des hauteurs différentes sont deux flèches
+    expect(editor.connect(canvas(), a, 'right', b, 'left', 0.8, 0.8)).not.toBe(link)
+  })
+
+  it('barre d’une flèche : la saisie d’un champ ne touche que son texte', () => {
+    const rect = drop('rect')
+    const link = editor.connect(canvas(), rect, 'right', drop('rect'), 'left')!
+    const line = link.querySelector('.link-line')!.getAttribute('d')!.split(' ').map(Number)
+    canvas().dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        clientX: line[1],
+        clientY: line[2]
+      })
+    )
+    const input = document.querySelector<HTMLInputElement>('.nf-cv-link input[data-part="mid"]')!
+    const seen = vi.fn()
+    document.addEventListener('input', seen)
+    document.addEventListener('keydown', seen)
+    onChange.mockClear()
+    input.value = 'lit'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    const key = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+    input.dispatchEvent(key)
+    expect(key.defaultPrevented).toBe(false)
+    expect(seen).not.toHaveBeenCalled()
+    expect(link.querySelector('.link-mid')!.textContent).toBe('lit')
+    expect(link.isConnected).toBe(true)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(document.querySelector('.nf-cv-link')).toBeNull()
+    document.removeEventListener('input', seen)
+    document.removeEventListener('keydown', seen)
+  })
+
+  it('Entrée dans le titre d’une classe : compartiment suivant', () => {
+    const k = drop('klass')
+    const title = k.querySelector('.node-title')!
+    const r = document.createRange()
+    r.setStart(title.firstChild!, 2)
+    r.collapse(true)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(r)
+    const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    title.dispatchEvent(e)
+    expect(e.defaultPrevented).toBe(true)
+    const at = document.getSelection()!.anchorNode!
+    expect(k.querySelector('.uml-sec')!.contains(at)).toBe(true)
+  })
+
+  it('forme redressée : à sa place, une étape d’annulation', () => {
+    const node = editor.addShape(canvas(), {
+      type: 'ellipse',
+      color: 'red',
+      mods: ['shm-hollow'],
+      x: 300.4,
+      y: 80,
+      w: 90,
+      h: 60
+    })!
+    expect(node.className).toBe('node shape sh-ellipse red shm-hollow')
+    expect((node as HTMLElement).style.left).toBe('300px')
+    expect(node.querySelector('.shape-bg path')!.getAttribute('d')).toMatch(/^M 0 30 A/)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(
+      editor.addShape(canvas(), { type: 'inconnu', color: '', mods: [], x: 0, y: 0, w: 9, h: 9 })
+    ).toBeNull()
+  })
+
+  it('le canvas s’agrandit pour montrer tout le dessin', () => {
+    canvas().insertAdjacentHTML(
+      'beforeend',
+      '<svg class="canvas-ink"><path class="ink" d="M 5 5 L 20 700"></path></svg>'
+    )
+    editor.grow(canvas())
+    expect((canvas() as HTMLElement).style.height).toBe('720px')
   })
 
   it('carte ordinaire posée dans un canvas : comme avant', () => {

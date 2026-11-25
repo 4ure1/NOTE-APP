@@ -20,6 +20,17 @@ export interface CanvasPoint {
 export interface CanvasEnd {
   node: string
   side: CanvasSide
+  /** Hauteur sur une ligne de vie (0 à 1). */
+  at?: number
+}
+
+/** Sorte de flèche : '' = pointe pleine ; les autres sont celles d'UML (classe lk-<sorte>). */
+export type LinkKind = '' | 'plain' | 'inherit' | 'realize' | 'depend' | 'aggr' | 'compo'
+
+export interface LinkLabel {
+  x: number
+  y: number
+  align: 'start' | 'middle' | 'end'
 }
 
 /** Zone visible du canvas : une courbe qui en sortirait serait coupée (côtés absents = libres). */
@@ -40,8 +51,9 @@ export interface CanvasGeometry {
     fromSide: CanvasSide,
     to: CanvasPoint,
     toSide: CanvasSide | null,
-    bounds?: CanvasBounds
-  ): { line: string; head: string }
+    bounds?: CanvasBounds,
+    kind?: LinkKind
+  ): { line: string; head: string; from: LinkLabel; mid: LinkLabel; to: LinkLabel }
   parseEnd(value: string | null): CanvasEnd | null
   formatEnd(end: CanvasEnd): string
   /** Distance d'un point à la courbe d'un tracé produit par linkPath (Infinity si illisible). */
@@ -89,8 +101,9 @@ export function createCanvasGeometry(): CanvasGeometry {
     fromSide: CanvasSide,
     to: CanvasPoint,
     toSide: CanvasSide | null,
-    bounds?: CanvasBounds
-  ): { line: string; head: string } {
+    bounds?: CanvasBounds,
+    kind?: LinkKind
+  ): { line: string; head: string; from: LinkLabel; mid: LinkLabel; to: LinkLabel } {
     // Une courbe de Bézier reste dans l'enveloppe de ses points : borner les points de contrôle suffit
     const inside = (c: CanvasPoint, end: CanvasPoint): CanvasPoint => {
       const p = { x: c.x, y: c.y }
@@ -115,19 +128,50 @@ export function createCanvasGeometry(): CanvasGeometry {
       n2 = { x: dx / len, y: dy / len }
     }
     const c2 = inside({ x: to.x + n2.x * pull, y: to.y + n2.y * pull }, to)
-    // Le trait s'arrête à la base de la pointe
-    const base = { x: to.x + n2.x * HEAD, y: to.y + n2.y * HEAD }
-    const perp = { x: -n2.y * HEAD * 0.5, y: n2.x * HEAD * 0.5 }
-    const line = 'M ' + fmt(from) + ' C ' + fmt(c1) + ' ' + fmt(c2) + ' ' + fmt(base)
-    const head =
-      'M ' +
-      fmt(to) +
-      ' L ' +
-      fmt({ x: base.x + perp.x, y: base.y + perp.y }) +
-      ' L ' +
-      fmt({ x: base.x - perp.x, y: base.y - perp.y }) +
-      ' Z'
-    return { line, head }
+    // Longueur et demi-largeur de la pointe ; le trait s'arrête à sa base
+    const diamond = kind === 'aggr' || kind === 'compo'
+    const hollow = kind === 'inherit' || kind === 'realize'
+    const size = kind === 'plain' ? 0 : diamond ? 22 : hollow ? 16 : HEAD
+    const half = diamond ? 6 : hollow ? 9 : kind === 'depend' ? 6 : HEAD * 0.5
+    const along = (d: number): CanvasPoint => ({ x: to.x + n2.x * d, y: to.y + n2.y * d })
+    const beside = (p: CanvasPoint, d: number): CanvasPoint => ({
+      x: p.x - n2.y * d,
+      y: p.y + n2.x * d
+    })
+    const base = along(size)
+    const stop = kind === 'depend' ? along(0) : base
+    const line = 'M ' + fmt(from) + ' C ' + fmt(c1) + ' ' + fmt(c2) + ' ' + fmt(stop)
+    let head = ''
+    if (diamond) {
+      const middle = along(size / 2)
+      const points = [to, beside(middle, half), base, beside(middle, -half)]
+      head = 'M ' + points.map(fmt).join(' L ') + ' Z'
+    } else if (kind === 'depend') {
+      head = 'M ' + [beside(base, half), to, beside(base, -half)].map(fmt).join(' L ')
+    } else if (kind !== 'plain') {
+      head = 'M ' + [to, beside(base, half), beside(base, -half)].map(fmt).join(' L ') + ' Z'
+    }
+    // Textes : près de chaque bout, à côté du trait, et au milieu au-dessus
+    const spot = (p: CanvasPoint, normalAt: CanvasPoint, gap: number): LinkLabel =>
+      Math.abs(normalAt.x) >= Math.abs(normalAt.y)
+        ? {
+            x: round(p.x + normalAt.x * gap),
+            y: round(p.y - 7),
+            align: normalAt.x >= 0 ? 'start' : 'end'
+          }
+        : {
+            x: round(p.x + 8),
+            y: round(p.y + normalAt.y * gap + (normalAt.y > 0 ? 10 : 0)),
+            align: 'start'
+          }
+    const half3 = (a: number, b: number, c: number, d: number): number =>
+      (a + 3 * b + 3 * c + d) / 8
+    const mid: LinkLabel = {
+      x: round(half3(from.x, c1.x, c2.x, stop.x)),
+      y: round(half3(from.y, c1.y, c2.y, stop.y) - 7),
+      align: 'middle'
+    }
+    return { line, head, from: spot(from, n1, 8), mid, to: spot(to, n2, size + 6) }
   }
 
   function parseEnd(value: string | null): CanvasEnd | null {
@@ -135,13 +179,18 @@ export function createCanvasGeometry(): CanvasGeometry {
     const i = value.lastIndexOf(':')
     if (i <= 0) return null
     const node = value.slice(0, i).trim()
-    const side = value.slice(i + 1).trim() as CanvasSide
+    const parts = value
+      .slice(i + 1)
+      .trim()
+      .split('@')
+    const side = parts[0] as CanvasSide
     if (!node || SIDES.indexOf(side) === -1) return null
-    return { node, side }
+    const at = parseFloat(parts[1])
+    return at >= 0 && at <= 1 ? { node, side, at } : { node, side }
   }
 
   function formatEnd(end: CanvasEnd): string {
-    return end.node + ':' + end.side
+    return end.node + ':' + end.side + (end.at === undefined ? '' : '@' + end.at)
   }
 
   function distanceToLine(line: string, p: CanvasPoint): number {

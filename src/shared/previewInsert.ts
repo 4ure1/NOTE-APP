@@ -50,11 +50,19 @@ export interface PreviewInsertOptions {
   currentCanvas?: () => Element | null
   /** Un canvas vient d'être posé avec sa première forme. */
   enterCanvas?: (canvas: Element) => void
+  /** Cartes sélectionnées d'un canvas : une icône cliquée y est ajoutée. */
+  selectedCards?: () => Element[]
+  /** Le contenu d'une carte a changé (flèches, taille). */
+  cardChanged?: (node: Element) => void
 }
 
 export interface PreviewInsert {
   /** Retour arrière juste après une icône : true si elle a été effacée (l'appelant annule la touche). */
   deleteIcon(): boolean
+  /** Ajoute une icône à un élément (carte, forme, case, titre, paragraphe…). */
+  putIcon(target: Element, html: string): void
+  /** Canvas où dessiner : celui où l'on travaille, sinon un nouveau à l'endroit du curseur. */
+  openCanvas(): Element | null
   /** Insère à l'endroit du curseur ; false si rien n'a été inséré. */
   insert(item: PreviewInsertItem): boolean
   /** Étape d'un glisser (coordonnées de la fenêtre de l'aperçu). */
@@ -82,7 +90,7 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
     const list = doc.querySelectorAll('svg.ico')
     for (let i = 0; i < list.length; i++) {
       const icon = list[i]
-      if (icon.closest('[' + HELPER + '], .canvas')) continue
+      if (icon.closest('[' + HELPER + '], .canvas > .node.icon')) continue
       if (!icon.hasAttribute('contenteditable')) icon.setAttribute('contenteditable', 'false')
       const next = icon.nextSibling
       if (!next || next.nodeType !== 3 || !(next.nodeValue || '')) {
@@ -244,8 +252,199 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
     return true
   }
 
+  // ---------- Icône dans un élément ----------
+  const TEXT_BLOCK =
+    'p, li, td, th, h1, h2, h3, h4, h5, h6, summary, figcaption, caption, .node-title, .label, .q-title, dt, dd'
+  const CARD = '.step, .note, .result, .quiz-item, .figure, blockquote, .duo > div, .nodes > .node'
+
+  /** Place une icône dans un élément : au-dessus du texte d'une forme, sinon devant son texte. */
+  function putIcon(target: Element, html: string): void {
+    const icon = fragmentOf(html).firstElementChild
+    if (!icon) return
+    const card = target.matches('.canvas > .node') ? target : null
+    if (card && card.classList.contains('icon')) {
+      // Carte-icône : la nouvelle remplace l'ancienne
+      const old = card.querySelector('svg.ico')
+      if (old && old.parentNode) {
+        old.parentNode.replaceChild(icon, old)
+        if (options.cardChanged) options.cardChanged(card)
+        return
+      }
+    }
+    const sections = !!target.querySelector('.uml-sec')
+    let block: Element | null = null
+    if (card && card.classList.contains('shape') && !sections) {
+      const texts = Array.from(card.children).filter((c) => !c.classList.contains('shape-bg'))
+      const first = texts[0] as Element | undefined
+      const empty =
+        !!first &&
+        !(first.textContent || '').split(ZWSP).join('').trim() &&
+        !first.querySelector('svg')
+      // Ligne d'icônes déjà là : la nouvelle s'y ajoute
+      const row =
+        first &&
+        !(first.textContent || '').split(ZWSP).join('').trim() &&
+        first.querySelector('svg.ico')
+      if (first && (row || (empty && texts.length > 1))) block = first
+      else {
+        block = doc.createElement('p')
+        if (first) {
+          card.insertBefore(block, first)
+          card.insertBefore(doc.createTextNode('\n    '), first)
+        } else card.appendChild(block)
+        // Seule ligne, vide : l'icône la remplace
+        if (first && empty) {
+          const gap = first.previousSibling
+          if (gap && gap.nodeType === 3) gap.remove()
+          first.remove()
+        }
+      }
+      if (!icon.classList.contains('ico-l') && !icon.classList.contains('ico-xl')) {
+        icon.classList.add('ico-l')
+      }
+      if (!row) block.innerHTML = ''
+      block.appendChild(icon)
+    } else {
+      block = target.matches(TEXT_BLOCK)
+        ? target
+        : target.querySelector('.node-title, .label, .q-title, h2, h3, h4, p, li')
+      if (!block || (block.closest('.canvas > .node') && !target.contains(block))) block = target
+      const text = (block.textContent || '').split(ZWSP).join('').trim()
+      const br =
+        !text && block.lastChild && block.lastChild.nodeName === 'BR' ? block.lastChild : null
+      if (br) br.remove()
+      const first = block.firstChild
+      block.insertBefore(icon, first)
+      if (text) block.insertBefore(doc.createTextNode(' '), first)
+    }
+    if (card && options.cardChanged) options.cardChanged(card)
+    markIcons()
+    const next = icon.nextSibling
+    if (next && next.nodeType === 3) setCaret(next, Math.min(1, (next.nodeValue || '').length))
+  }
+
+  /** Au bord du mot le plus proche : une icône ne coupe pas un mot en deux. */
+  function toWordEdge(range: Range): void {
+    const node = range.startContainer
+    if (node.nodeType !== 3) return
+    const data = node.nodeValue || ''
+    const letter = (i: number): boolean => i >= 0 && i < data.length && !/\s/.test(data.charAt(i))
+    let before = range.startOffset
+    let after = before
+    if (!letter(before) || !letter(before - 1)) return
+    while (letter(before - 1)) before--
+    while (letter(after)) after++
+    const at = range.startOffset - before <= after - range.startOffset ? before : after
+    range.setStart(node, at)
+    range.collapse(true)
+  }
+
+  interface IconSpot {
+    range: Range | null
+    target: Element
+  }
+
+  /** Où une icône lâchée ici irait : dans un texte (à cet endroit), ou dans une carte, une case… */
+  function iconSpot(x: number, y: number): IconSpot | null {
+    const list = doc.elementsFromPoint ? doc.elementsFromPoint(x, y) : []
+    const el = list.find((e) => !e.closest('[' + HELPER + ']')) || null
+    if (!el || !doc.body || !doc.body.contains(el) || el.closest('pre, .nf-credit')) return null
+    const node = el.closest('.canvas > .node')
+    const block = el.closest(TEXT_BLOCK)
+    if (block && (!node || node.contains(block))) {
+      const range = doc.caretRangeFromPoint ? doc.caretRangeFromPoint(x, y) : null
+      const filled = !!(block.textContent || '').split(ZWSP).join('').trim()
+      if (range && filled && block.contains(range.startContainer) && inNote(range.startContainer)) {
+        toWordEdge(range)
+        return { range, target: block }
+      }
+      return { range: null, target: node && !filled ? node : block }
+    }
+    if (node) return { range: null, target: node }
+    const card = el.closest(CARD)
+    return card ? { range: null, target: card } : null
+  }
+
+  let iconMark: HTMLElement | null = null
+  function showIconSpot(spot: IconSpot | null): void {
+    if (iconMark) iconMark.remove()
+    iconMark = null
+    if (!spot) return
+    const mark = doc.createElement('div')
+    mark.setAttribute(HELPER, 'true')
+    mark.setAttribute('contenteditable', 'false')
+    const rects = spot.range ? spot.range.getClientRects() : null
+    const r = rects && rects.length ? rects[0] : null
+    const b = (spot.target as HTMLElement).getBoundingClientRect()
+    const css = 'position:fixed;z-index:2147482500;pointer-events:none;'
+    mark.style.cssText = r
+      ? css +
+        'left:' +
+        (r.left - 1) +
+        'px;top:' +
+        r.top +
+        'px;width:2px;height:' +
+        (r.height || 18) +
+        'px;background:#38bdf8;border-radius:2px;'
+      : css +
+        'left:' +
+        (b.left - 3) +
+        'px;top:' +
+        (b.top - 3) +
+        'px;width:' +
+        (b.width + 6) +
+        'px;height:' +
+        (b.height + 6) +
+        'px;box-sizing:border-box;border:2px solid #38bdf8;border-radius:8px;background:rgba(56,189,248,.08);'
+    doc.documentElement.appendChild(mark)
+    iconMark = mark
+  }
+
+  function dropIcon(spot: IconSpot, html: string): void {
+    options.beforeChange()
+    options.quietly(() => {
+      if (!spot.range) {
+        putIcon(spot.target, html)
+        return
+      }
+      const icon = fragmentOf(html).firstElementChild
+      if (!icon) return
+      spot.range.insertNode(icon)
+      markIcons()
+      const next = icon.nextSibling
+      if (next && next.nodeType === 3) {
+        const own = (next.nodeValue || '').charAt(0) === ZWSP ? 1 : 0
+        setCaret(next, own)
+      }
+      const node = spot.target.closest('.canvas > .node')
+      if (node && options.cardChanged) options.cardChanged(node)
+    })
+    options.onChange()
+  }
+
+  function openCanvas(): Element | null {
+    if (!options.isEnabled()) return null
+    const current = options.currentCanvas ? options.currentCanvas() : null
+    if (current) return current
+    const known = Array.from(doc.querySelectorAll('.canvas'))
+    insert({
+      kind: 'html',
+      node: true,
+      html: '<div class="canvas" style="height: 360px;">\n  <svg class="canvas-links"></svg>\n</div>'
+    })
+    return Array.from(doc.querySelectorAll('.canvas')).find((c) => known.indexOf(c) === -1) || null
+  }
+
   function insert(item: PreviewInsertItem): boolean {
     if (!options.isEnabled()) return false
+    // Cartes sélectionnées : l'icône va dans chacune
+    const cards = item.icon && item.html && options.selectedCards ? options.selectedCards() : []
+    if (cards.length) {
+      options.beforeChange()
+      options.quietly(() => cards.forEach((c) => putIcon(c, item.html!)))
+      options.onChange()
+      return true
+    }
     if (item.kind === 'snippet' && !(item.prefix && options.resolve(item.prefix))) return false
     if (view) view.focus()
     const working = item.node && options.currentCanvas ? options.currentCanvas() : null
@@ -341,13 +540,16 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
   ): boolean {
     if (!options.isEnabled() || phase === 'leave') {
       clearGhost()
+      showIconSpot(null)
       options.drop.clearDrop()
       return false
     }
+    const inside = item.icon && item.html ? iconSpot(x, y) : null
     const canvas = canvasContent(item) ? canvasAt(x, y, !!item.node) : null
     if (phase === 'move') {
       showGhost(item, x, y)
-      if (canvas) options.drop.clearDrop()
+      showIconSpot(inside)
+      if (canvas || inside) options.drop.clearDrop()
       else options.drop.previewDrop(x, y, sampleOf(item))
       // Près d'un bord : la note défile
       if (view) {
@@ -359,11 +561,16 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
       }
       return true
     }
-    const spot = canvas ? null : options.drop.previewDrop(x, y, sampleOf(item))
+    const spot = canvas || inside ? null : options.drop.previewDrop(x, y, sampleOf(item))
     clearGhost()
+    showIconSpot(null)
     options.drop.clearDrop()
     if (item.kind === 'snippet' && !(item.prefix && options.resolve(item.prefix))) return false
     if (view) view.focus()
+    if (inside) {
+      dropIcon(inside, item.html!)
+      return true
+    }
     if (canvas) {
       options.dropInCanvas(canvas, { clientX: x, clientY: y }, canvasContent(item)!)
       return true
@@ -381,5 +588,5 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
     return done
   }
 
-  return { deleteIcon, insert, drag }
+  return { deleteIcon, putIcon, openCanvas, insert, drag }
 }

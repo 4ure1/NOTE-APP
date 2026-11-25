@@ -13,6 +13,8 @@ export interface ShapeKit {
   typeOf(node: Element): string
   /** Point d'accroche d'un bord, en fraction de la taille (un triangle n'a rien au milieu de sa boîte). */
   anchor(type: string, side: 'top' | 'right' | 'bottom' | 'left'): { x: number; y: number }
+  /** Compartiments d'une forme (classe, interface), titre non compris. */
+  sections(type: string): number
   /** Redessine le contour à la taille donnée (le recrée s'il manque) ; true si quelque chose a changé. */
   draw(node: Element, w: number, h: number): boolean
 }
@@ -202,6 +204,132 @@ export function createShapeKit(): ShapeKit {
       )
     },
     docu: (w, h) => scaled(w, h, 'M 0 0 L 1 0 L 1 0.88 Q 0.75 0.72 0.5 0.88 Q 0.25 1.04 0 0.88 Z'),
+    klass: (w, h) => PATHS.rect(w, h),
+    iface: (w, h) => PATHS.rect(w, h),
+    actor: (w, h) => {
+      // Le nom est sous le personnage
+      const H = Math.max(20, h - 26)
+      const W = Math.min(w, H * 0.62)
+      const c = w / 2
+      const r = H * 0.14
+      return (
+        'M ' +
+        n(c - r) +
+        ' ' +
+        n(r) +
+        ' a ' +
+        n(r) +
+        ' ' +
+        n(r) +
+        ' 0 1 0 ' +
+        n(2 * r) +
+        ' 0' +
+        ' a ' +
+        n(r) +
+        ' ' +
+        n(r) +
+        ' 0 1 0 ' +
+        n(-2 * r) +
+        ' 0' +
+        ' M ' +
+        n(c) +
+        ' ' +
+        n(2 * r) +
+        ' V ' +
+        n(H * 0.64) +
+        ' M ' +
+        n(c - W / 2) +
+        ' ' +
+        n(H * 0.4) +
+        ' H ' +
+        n(c + W / 2) +
+        ' M ' +
+        n(c - W * 0.42) +
+        ' ' +
+        n(H) +
+        ' L ' +
+        n(c) +
+        ' ' +
+        n(H * 0.64) +
+        ' L ' +
+        n(c + W * 0.42) +
+        ' ' +
+        n(H)
+      )
+    },
+    pack: (w, h) => {
+      const tab = Math.min(18, h / 3)
+      return (
+        'M 0 ' +
+        n(tab) +
+        ' V 0 H ' +
+        n(w * 0.42) +
+        ' V ' +
+        n(tab) +
+        ' H ' +
+        n(w) +
+        ' V ' +
+        n(h) +
+        ' H 0 V ' +
+        n(tab) +
+        ' H ' +
+        n(w * 0.42)
+      )
+    },
+    memo: (w, h) => {
+      const f = Math.min(16, w / 3, h / 3)
+      return (
+        'M 0 0 H ' +
+        n(w - f) +
+        ' L ' +
+        n(w) +
+        ' ' +
+        n(f) +
+        ' V ' +
+        n(h) +
+        ' H 0 Z M ' +
+        n(w - f) +
+        ' 0 V ' +
+        n(f) +
+        ' H ' +
+        n(w)
+      )
+    },
+    comp: (w, h) =>
+      PATHS.rect(w, h) +
+      ' M ' +
+      n(w - 30) +
+      ' 8 H ' +
+      n(w - 10) +
+      ' V 26 H ' +
+      n(w - 30) +
+      ' Z M ' +
+      n(w - 35) +
+      ' 13 H ' +
+      n(w - 25) +
+      ' M ' +
+      n(w - 35) +
+      ' 21 H ' +
+      n(w - 25),
+    life: (w, h) => {
+      const top = Math.min(36, h)
+      let d = 'M 0 0 H ' + n(w) + ' V ' + n(top) + ' H 0 Z'
+      for (let y = top + 4; y < h; y += 12)
+        d += ' M ' + n(w / 2) + ' ' + n(y) + ' V ' + n(Math.min(h, y + 7))
+      return d
+    },
+    start: (w, h) => ellipse(w, h),
+    end: (w, h) => {
+      const ring = (k: number): string => {
+        const rx = (w / 2) * k
+        const ry = (h / 2) * k
+        const arc = ' a ' + n(rx) + ' ' + n(ry) + ' 0 1 0 '
+        return (
+          'M ' + n(w / 2 - rx) + ' ' + n(h / 2) + arc + n(2 * rx) + ' 0' + arc + n(-2 * rx) + ' 0 Z'
+        )
+      }
+      return ring(1) + ' ' + ring(0.86) + ' ' + ring(0.58)
+    },
     sub: (w, h) =>
       'M 0 0 H ' +
       n(w) +
@@ -222,7 +350,10 @@ export function createShapeKit(): ShapeKit {
     cloud: { top: [0.45, 0.06], bottom: [0.5, 0.97], left: [0.01, 0.74], right: [0.97, 0.75] },
     star: { left: [0.19, 0.6], right: [0.81, 0.6], bottom: [0.5, 0.785] },
     arrow: { top: [0.64, 0], bottom: [0.64, 1] },
-    docu: { bottom: [0.5, 0.88] }
+    docu: { bottom: [0.5, 0.88] },
+    actor: { left: [0.22, 0.3], right: [0.78, 0.3] },
+    pack: { top: [0.2, 0] },
+    life: { left: [0.5, 0.5], right: [0.5, 0.5] }
   }
   const MIDDLE: Record<string, [number, number]> = {
     top: [0.5, 0],
@@ -231,10 +362,12 @@ export function createShapeKit(): ShapeKit {
     left: [0, 0.5]
   }
 
-  const has = (type: string): boolean => Object.prototype.hasOwnProperty.call(PATHS, type)
+  // 'ink' : dessin à main levée gardé comme forme, ses tracés ne sont jamais recalculés
+  const has = (type: string): boolean =>
+    type === 'ink' || Object.prototype.hasOwnProperty.call(PATHS, type)
 
   function path(type: string, w: number, h: number): string {
-    return has(type) ? PATHS[type](Math.max(1, w), Math.max(1, h)) : ''
+    return type !== 'ink' && has(type) ? PATHS[type](Math.max(1, w), Math.max(1, h)) : ''
   }
 
   function typeOf(node: Element): string {
@@ -255,9 +388,11 @@ export function createShapeKit(): ShapeKit {
     return { x: p[0], y: p[1] }
   }
 
+  const sections = (type: string): number => (type === 'klass' ? 2 : type === 'iface' ? 1 : 0)
+
   function draw(node: Element, w: number, h: number): boolean {
     const type = typeOf(node)
-    if (!type || !(w > 0) || !(h > 0)) return false
+    if (!type || type === 'ink' || !(w > 0) || !(h > 0)) return false
     const doc = node.ownerDocument
     let changed = false
     let svg = Array.from(node.children).find((c) => c.classList.contains('shape-bg'))
@@ -274,6 +409,20 @@ export function createShapeKit(): ShapeKit {
       svg.appendChild(line)
       changed = true
     }
+    // Compartiment effacé : recréé vide
+    for (
+      let missing = sections(type) - node.querySelectorAll('.uml-sec').length;
+      missing > 0;
+      missing--
+    ) {
+      const sec = doc.createElement('div')
+      sec.className = 'uml-sec'
+      const p = doc.createElement('p')
+      p.appendChild(doc.createElement('br'))
+      sec.appendChild(p)
+      node.appendChild(sec)
+      changed = true
+    }
     const box = '0 0 ' + n(w) + ' ' + n(h)
     if (svg.getAttribute('viewBox') !== box) {
       svg.setAttribute('viewBox', box)
@@ -287,5 +436,5 @@ export function createShapeKit(): ShapeKit {
     return changed
   }
 
-  return { has, path, typeOf, anchor, draw }
+  return { has, path, typeOf, anchor, sections, draw }
 }

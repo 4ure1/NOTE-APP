@@ -22,7 +22,7 @@ describe('tracés des formes', () => {
         [700, 30]
       ]) {
         const d = kit.path(m.type, w, h)
-        expect(d, m.type).toMatch(/^M [-0-9.A-Z ]+$/)
+        expect(d, m.type).toMatch(/^M [-0-9.A-Za ]+$/)
         expect(d, m.type).not.toContain('NaN')
       }
       expect(shapePicture(m)).toContain('<path d="M ')
@@ -76,6 +76,36 @@ describe('formes à insérer', () => {
     expect(t.content.querySelector('script')).toBeNull()
   })
 
+  it('classe : titre et compartiments', () => {
+    const html = shapeCanvasHtml({
+      ...styleOfModel(models.find((m) => m.type === 'klass')!),
+      text: 'Compte\n--\n- solde\n- nom\n--\n+ payer()'
+    })
+    const t = document.createElement('template')
+    t.innerHTML = html
+    const node = t.content.querySelector('.sh-klass')!
+    expect(node.querySelector('.node-title')!.textContent).toBe('Compte')
+    expect(
+      Array.from(node.querySelectorAll('.uml-sec')).map((s) =>
+        Array.from(s.children).map((p) => p.textContent)
+      )
+    ).toEqual([['- solde', '- nom'], ['+ payer()']])
+    const empty = shapeCanvasHtml({
+      ...styleOfModel(models.find((m) => m.type === 'iface')!),
+      text: ''
+    })
+    expect(empty.match(/uml-sec/g)).toHaveLength(1)
+  })
+
+  it('compartiment effacé : recréé au prochain tracé', () => {
+    document.body.innerHTML =
+      '<div class="node shape sh-klass"><div class="node-title">A</div><div class="uml-sec"><p>x</p></div></div>'
+    const node = document.body.firstElementChild!
+    expect(kit.draw(node, 100, 80)).toBe(true)
+    expect(node.querySelectorAll('.uml-sec')).toHaveLength(2)
+    expect(kit.draw(node, 100, 80)).toBe(false)
+  })
+
   it('recherche sans accents, par nom, mot-clé ou famille', () => {
     expect(searchShapes('etoile')[0].items.map((i) => i.type)).toEqual(['star'])
     expect(searchShapes('BDD')[0].items[0].type).toBe('db')
@@ -116,6 +146,23 @@ describe('Mes formes : données reçues', () => {
     ]) {
       expect(sanitizeShape(bad)).toBeNull()
     }
+  })
+
+  it('dessin : traits valides seulement, jamais de HTML', () => {
+    const raw = (paths: unknown): unknown => ({ id: 'i1', type: 'ink', w: 80, h: 40, paths })
+    const good = { d: 'M 1 2 Q 3 4 5 6 L 7 8', color: 'red', width: 'iw6', hl: false }
+    expect(sanitizeShape(raw([]))).toBeNull()
+    expect(sanitizeShape(raw([{ d: 'M 1 1"/><script>' }]))).toBeNull()
+    const shape = sanitizeShape(raw([good, { d: 'M 1 1 L 2 2', color: '"x', width: 9, hl: 1 }, 4]))!
+    expect(shape.name).toBe('Dessin')
+    expect(shape.paths).toEqual([good, { d: 'M 1 1 L 2 2', color: '', width: '', hl: false }])
+    const html = shapeCanvasHtml(shape)
+    expect(html).toContain('<path class="ink red iw6" d="M 1 2 Q 3 4 5 6 L 7 8"></path>')
+    expect(html).toContain('viewBox="0 0 80 40"')
+    expect(shapePicture(shape)).toContain('stroke="#ef4444"')
+    // Trop lourd : coupé
+    const huge = { ...good, d: 'M 1 1' + ' L 2 2'.repeat(20000) }
+    expect(sanitizeShape(raw([good, huge]))!.paths).toHaveLength(1)
   })
 
   it('liste : identifiants manquants ou en double écartés, 200 au plus', () => {

@@ -303,6 +303,70 @@ describe('insertion dans l’aperçu', () => {
     expect(again.deleteIcon()).toBe(false)
   })
 
+  describe('icône dans un élément', () => {
+    const icons = (el: Element): number => el.querySelectorAll('svg.ico').length
+
+    it('forme : au-dessus du texte, à la place d’une ligne vide, à côté d’une autre icône', () => {
+      document.body.innerHTML =
+        '<div class="canvas"><div class="node shape sh-rect"><svg class="shape-bg"></svg><p>Salle</p></div>' +
+        '<div class="node shape sh-rect"><svg class="shape-bg"></svg><p><br></p></div></div>'
+      const [full, empty] = Array.from(document.querySelectorAll('.node'))
+      insert.putIcon(full, ICON)
+      insert.putIcon(full, ICON)
+      expect(Array.from(full.querySelectorAll('p')).map(icons)).toEqual([2, 0])
+      expect(full.firstElementChild!.getAttribute('class')).toBe('shape-bg')
+      insert.putIcon(empty, ICON)
+      expect(empty.querySelectorAll('p')).toHaveLength(1)
+      expect(empty.querySelector('br')).toBeNull()
+      expect(empty.querySelector('svg.ico')!.getAttribute('class')).toBe('ico ico-l')
+    })
+
+    it('carte, classe, case, titre : devant le texte', () => {
+      document.body.innerHTML =
+        '<div class="step"><span class="label">Note</span><p>x</p></div>' +
+        '<div class="canvas"><div class="node shape sh-klass"><div class="node-title">A</div>' +
+        '<div class="uml-sec"><p>b</p></div></div></div>' +
+        '<table><tr><td>un</td><td></td></tr></table><h2>Titre</h2>'
+      const [filled, blank] = Array.from(document.querySelectorAll('td'))
+      for (const el of [
+        document.querySelector('.step')!,
+        document.querySelector('.node')!,
+        filled,
+        blank,
+        document.querySelector('h2')!
+      ]) {
+        insert.putIcon(el, ICON)
+        expect(icons(el)).toBe(1)
+      }
+      expect(document.querySelector('.label')!.firstElementChild!.nodeName).toBe('svg')
+      expect(document.querySelector('.node-title')!.textContent!.trim()).toBe('A')
+      expect(filled.textContent).toBe(' un')
+      expect(document.querySelector('h2')!.textContent).toBe(' Titre')
+    })
+
+    it('carte-icône : la nouvelle remplace l’ancienne', () => {
+      document.body.innerHTML =
+        '<div class="canvas"><div class="node icon"><p>' +
+        ICON +
+        '</p><div class="node-title">Serveur</div></div></div>'
+      const card = document.querySelector('.node')!
+      insert.putIcon(card, ICON.replace('M4 4h16', 'M9 9'))
+      expect(icons(card)).toBe(1)
+      expect(card.querySelector('path')!.getAttribute('d')).toBe('M9 9')
+    })
+
+    it('cartes sélectionnées : un clic sur l’icône les sert toutes, en une étape', () => {
+      document.body.innerHTML =
+        '<div class="canvas"><div class="node"><div class="node-title">A</div></div>' +
+        '<div class="node"><div class="node-title">B</div></div></div>'
+      const cards = Array.from(document.querySelectorAll('.node'))
+      const multi = createPreviewInsert(document, { ...options, selectedCards: () => cards })
+      expect(multi.insert({ kind: 'html', icon: true, html: ICON })).toBe(true)
+      expect(cards.map(icons)).toEqual([1, 1])
+      expect(beforeChange).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('forme hors d’un canvas : nouveau canvas après le paragraphe, qui n’est pas coupé', () => {
     document.body.innerHTML = '<div class="container"><p>Un texte</p><p>Fin</p></div>'
     const entered: Element[] = []

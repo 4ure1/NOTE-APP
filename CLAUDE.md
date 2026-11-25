@@ -191,9 +191,17 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   largeur jusqu'à la pleine largeur). Cartes d'une rangée `.nodes` (flex) : poignée de taille dans `blockDrag.ts`.
 - Formes : carte de canvas `.node.shape.sh-<type>` (réglages `shm-hollow`, `shm-dashed`, `shm-w1/3/5`), contour `svg.shape-bg`
   statique, redessiné par `createShapeKit` (`src/shared/shapeKit.ts`, autonome) seulement dans `relayout`. Les flèches
-  s'accrochent au contour (`anchorOf`). Un élément de barre `node: true` porte un canvas complet ; dans un canvas
+  s'accrochent au contour (`anchorOf`). UML : compartiments `.node-title` / `.uml-sec` (classe, interface), sortes de flèches
+  `lk-plain|inherit|realize|depend|aggr|compo` sur `g.link`, textes `text.link-from|mid|to`, message d'une ligne de vie
+  `data-from="6:right@0.3"`. Barre d'une flèche : ses champs arrêtent tous leurs événements (`onFieldEvent`). Un élément de barre `node: true` porte un canvas complet ; dans un canvas
   (`canvasEditor.current()`), seule sa carte est posée. Bibliothèque et « Mes formes » : `src/shared/noteShapes.ts`
   (données, jamais du HTML), `.snippets/shapes.json` par coffre (`src/main/shapesStore.ts`), message `NF_SAVE_SHAPE`.
+- Dessin à main levée : `svg.canvas-ink > path.ink` (couleur, `iw2` / `iw6`, `ihl`) en fin de canvas ; calculs dans `inkKit.ts`,
+  outil dans `inkTool.ts` (autonomes), installé avant les autres outils dont il arrête les événements ; message `NF_DRAW`.
+  Tout remplacement du `<body>` (annulation) doit être suivi de `inkTool.refresh()`. « Agrandir » vise le canvas par une
+  feuille d'aide (`nth-child`), rien n'est posé sur la note. Dessin gardé dans « Mes formes » : `.node.sh-ink`.
+- Icône dans un élément : `putIcon` (`previewInsert.ts`) ; dépôt dans un texte, une case, une carte ou une forme (`iconSpot`),
+  bouton de la barre d'une carte et clic droit (`iconPicker.ts`), `/ico-…` (à partir de 3 lettres dans le menu « / »).
 - Barre d'insertion (notes HTML) : `components/InsertBar.tsx` (ruban, rail ou panneau, choix dans Paramètres › Éditeur,
   état dans `utils/insertBar.ts`), autour de `CodeWorkspace` et de l'iframe plein écran (`InsertFrame` : même place dans
   l'arbre, l'aperçu n'est pas rechargé). Ctrl+Maj+A (`toggle-insert-bar`) l'affiche, plein écran compris. Les éléments

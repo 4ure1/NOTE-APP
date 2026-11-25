@@ -360,6 +360,10 @@ pre .x{ color: var(--text); } /* texte normal dans une chaîne */
 .canvas-links .link.teal{ --link: #3fb9a8; }
 .canvas-links .link.blue{ --link: #4a8fe7; }
 .canvas-links .link.brown{ --link: #a08065; }
+/* Sortes de flèches (UML) et textes d'une flèche */
+.canvas-links .lk-inherit .link-head, .canvas-links .lk-realize .link-head, .canvas-links .lk-aggr .link-head, .canvas-links .lk-depend .link-head{ fill:none; stroke:var(--link); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.canvas-links .lk-realize .link-line, .canvas-links .lk-depend .link-line{ stroke-dasharray:7 5; }
+.canvas-links .link-text{ fill:var(--text); font:13px 'Segoe UI', system-ui, sans-serif; stroke:none; }
 
 /* Touches de clavier */
 kbd{
@@ -589,6 +593,37 @@ table.bd.bd-square > * > tr > *{ border-radius: 0 !important; }
 .node.sh-db{ padding-top:30px; }
 .node.sh-docu{ padding-bottom:22px; }
 .node.sh-bubble{ padding-bottom:28px; }
+/* UML : classe et interface à compartiments, acteur, paquet, composant, note, ligne de vie, états */
+.node.sh-klass, .node.sh-iface{ justify-content:flex-start; padding:0; }
+.node.sh-klass > .node-title, .node.sh-iface > .node-title{ padding:5px 10px; font-size:1em; line-height:1.4; }
+.node.sh-iface > .node-title::before{ content:"\00ABinterface\00BB"; display:block; font-weight:400; font-size:0.8em; line-height:1.2; opacity:0.75; }
+.node.shape > .uml-sec{ flex:1 0 auto; min-height:1.9em; padding:5px 10px; border-top:1.5px solid var(--node); text-align:left; font-family:Consolas, 'Cascadia Code', monospace; font-size:0.86em; }
+.node.shape .uml-sec p{ margin:0; min-height:1.35em; }
+.node.sh-actor{ justify-content:flex-end; padding:0; }
+.node.sh-pack{ padding-top:26px; }
+.node.sh-comp{ padding-right:44px; }
+.node.sh-memo{ padding:8px 20px 8px 12px; text-align:left; }
+.node.sh-life{ justify-content:flex-start; padding:7px 8px; }
+.node.sh-start, .node.sh-end{ padding:0; overflow-wrap:normal; white-space:nowrap; }
+.node.sh-start > .shape-bg{ fill:var(--node); }
+.node.sh-end > .shape-bg{ fill:var(--node); fill-rule:evenodd; stroke-width:1; }
+
+/* Dessin à main levée d'un canvas (<svg class="canvas-ink"> > <path class="ink">) : couleur, épaisseur, surligneur */
+.canvas-ink{ position:absolute; left:0; top:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
+.ink{ fill:none; stroke:#e6e4df; stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
+.ink.blue{ stroke:#4fc1ff; }
+.ink.green{ stroke:#57ab5a; }
+.ink.yellow{ stroke:#d4b13a; }
+.ink.orange{ stroke:#e0823d; }
+.ink.red{ stroke:#ef4444; }
+.ink.purple{ stroke:#a371f7; }
+.ink.iw2{ stroke-width:2; }
+.ink.iw6{ stroke-width:6; }
+.ink.ihl{ stroke-width:16; stroke-opacity:0.35; }
+/* Dessin gardé comme forme */
+.node.sh-ink > .shape-bg{ fill:none; stroke:none; }
+/* Icône dans une forme : centrée, de la couleur de la forme si elle n'en a pas */
+.node.shape p > .ico:only-child{ vertical-align:middle; }
 
 /* ==== Téléphone ==== */
 /* Écrans étroits tactiles seulement : un aperçu étroit dans l'app (côte à côte) garde la mise en page.
@@ -599,7 +634,7 @@ table.bd.bd-square > * > tr > *{ border-radius: 0 !important; }
   .container{ max-width:100% !important; width:auto !important; padding-left:0 !important; padding-right:0 !important; }
   h1{ font-size:clamp(1.5em, 8vw, 2.1em) !important; letter-spacing:0 !important; }
   h2{ font-size:1.35em !important; }
-  img, video, iframe, svg:not(.ico):not(.canvas-links){ max-width:100% !important; }
+  img, video, iframe, svg:not(.ico):not(.canvas-links):not(.canvas-ink){ max-width:100% !important; }
   img{ height:auto !important; }
   img[style*="width"]{ min-width:min(100%, 220px); }
   /* Tableau plus large que l'écran : il défile seul, la page non */

@@ -20,6 +20,14 @@ describe('canvas sur téléphone', () => {
     expect(canvasContentWidth(parse(html).querySelector('.canvas')!)).toBe(900)
   })
 
+  it('un dessin qui dépasse compte aussi', () => {
+    const html = CANVAS.replace(
+      '</div></div>',
+      '</div><svg class="canvas-ink"><path class="ink" d="M 5 5 L 1200 90"></path></svg></div>'
+    )
+    expect(canvasContentWidth(parse(html).querySelector('.canvas')!)).toBe(1224)
+  })
+
   it('seule la balise ouvrante change, style et attributs gardés', () => {
     const out = markCanvasWidths('<p>a&nbsp;b</p>' + CANVAS + '<br/>', parse)
     expect(out).toBe(

@@ -29,6 +29,8 @@ export interface TableToolsOptions {
     sizes: Array<{ id: string; label: string }>
     colors: Array<{ id: string; label: string; hex: string }>
   }
+  /** « Ajouter une icône… » d'une case ou d'une carte ; absent : pas affiché. */
+  onAddIcon?: (target: Element, x: number, y: number) => void
 }
 
 export interface TableTools {
@@ -595,13 +597,26 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     container.appendChild(t)
   }
 
-  function item(container: HTMLElement, text: string, action: () => void, extra?: string): void {
+  function item(
+    container: HTMLElement,
+    text: string,
+    action: () => void,
+    extra?: string,
+    /** Ouvre une autre fenêtre : la note ne change pas encore. */
+    open?: () => void
+  ): void {
     const it = doc.createElement('div')
     it.className = 'nf-ctx-item' + (extra ? ' ' + extra : '')
     it.textContent = text
     it.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
+      if (open) {
+        closeMenu()
+        setSelection([])
+        open()
+        return
+      }
       before()
       action()
       closeMenu()
@@ -816,6 +831,17 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
           border: isNode ? '' : 'Bordure de la carte'
         })
       }
+    }
+    const holder = cells.length === 1 ? cells[0] : card
+    if (holder && !ico && options.onAddIcon) {
+      separator(m)
+      item(
+        m,
+        'Ajouter une icône…',
+        () => {},
+        '',
+        () => options.onAddIcon!(holder, x, y)
+      )
     }
     if (ico && options.icons) {
       if (cells.length || list || card) separator(m)

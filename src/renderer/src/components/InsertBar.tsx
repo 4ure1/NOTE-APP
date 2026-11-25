@@ -77,6 +77,7 @@ const GLYPHS = {
     '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-9 9"/>',
   shapes:
     '<path d="m12 3 4.5 7.5h-9z"/><circle cx="7" cy="17" r="4"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1"/>',
+  draw: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19zM14.5 6.5l3 3"/>',
   icons:
     '<circle cx="7" cy="7" r="3.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><path d="m7 13.5 3.8 7H3.2zM17 13.5v7M13.5 17h7"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -99,7 +100,7 @@ const CARD_PICS: Record<string, string> = {
   qcm: '<rect x="8" y="9" width="76" height="28" rx="3" fill="none" stroke="#555"/><circle cx="18" cy="18" r="3" fill="none" stroke="#999"/><circle cx="18" cy="28" r="3" fill="#57ab5a"/><path d="M26 18h40M26 28h30" stroke="#777" stroke-width="2"/>'
 }
 
-const TOOLS: Array<{ id: MenuId | 'canvas' | 'image'; label: string } | null> = [
+const TOOLS: Array<{ id: MenuId | 'canvas' | 'image' | 'draw'; label: string } | null> = [
   { id: 'text', label: 'Texte' },
   { id: 'list', label: 'Liste' },
   null,
@@ -109,6 +110,7 @@ const TOOLS: Array<{ id: MenuId | 'canvas' | 'image'; label: string } | null> = 
   null,
   { id: 'canvas', label: 'Canvas' },
   { id: 'shapes', label: 'Formes' },
+  { id: 'draw', label: 'Dessiner' },
   { id: 'image', label: 'Image' },
   { id: 'icons', label: 'Icône' },
   null,
@@ -189,6 +191,15 @@ export default function InsertBar({
     if (!frame) return
     frame.focus()
     send({ type: 'NF_INSERT', item })
+  }
+
+  /** Dessin à main levée : seulement dans l'aperçu. */
+  const draw = (): void => {
+    closeMenu()
+    const frame = getFrame()
+    if (!frame) return
+    frame.focus()
+    send({ type: 'NF_DRAW' })
   }
 
   // ---------- Glisser ----------
@@ -634,6 +645,18 @@ export default function InsertBar({
               className="ib-entry"
               role="button"
               tabIndex={0}
+              onClick={draw}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') draw()
+              }}
+            >
+              {glyph(GLYPHS.draw)}
+              Dessiner
+            </div>
+            <div
+              className="ib-entry"
+              role="button"
+              tabIndex={0}
               onClick={() => fileRef.current?.click()}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') fileRef.current?.click()
@@ -692,6 +715,21 @@ export default function InsertBar({
               {...itemProps(CANVAS_ITEM)}
             >
               {glyph(GLYPHS.canvas)}
+              <span>{tool.label}</span>
+            </button>
+          )
+        }
+        if (id === 'draw') {
+          return (
+            <button
+              key={id}
+              type="button"
+              className="ib-tool"
+              title="Dessiner à main levée dans un canvas"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={draw}
+            >
+              {glyph(GLYPHS.draw)}
               <span>{tool.label}</span>
             </button>
           )
