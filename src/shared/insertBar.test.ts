@@ -303,6 +303,46 @@ describe('insertion dans l’aperçu', () => {
     expect(again.deleteIcon()).toBe(false)
   })
 
+  it('forme hors d’un canvas : nouveau canvas après le paragraphe, qui n’est pas coupé', () => {
+    document.body.innerHTML = '<div class="container"><p>Un texte</p><p>Fin</p></div>'
+    const entered: Element[] = []
+    const shapes = createPreviewInsert(document, {
+      ...options,
+      currentCanvas: () => null,
+      enterCanvas: (c) => entered.push(c)
+    })
+    caret(document.querySelector('p')!.firstChild!, 2)
+    const item = {
+      kind: 'html',
+      node: true,
+      html: '<div class="canvas"><div class="node shape sh-rect" data-node="1"><p></p></div></div>'
+    }
+    expect(shapes.insert(item)).toBe(true)
+    const kids = Array.from(document.querySelector('.container')!.children)
+    expect(kids.map((k) => k.className || k.textContent)).toEqual(['Un texte', 'canvas', 'Fin'])
+    expect(entered).toEqual([kids[1]])
+    expect(beforeChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('forme dans le canvas où l’on travaille : seule sa carte y est posée', () => {
+    document.body.innerHTML = '<div class="container"><div class="canvas"></div><p>Fin</p></div>'
+    const target = document.querySelector('.canvas')!
+    const dropped = vi.fn()
+    const shapes = createPreviewInsert(document, {
+      ...options,
+      currentCanvas: () => target,
+      dropInCanvas: dropped
+    })
+    const item = { kind: 'html', node: true, html: '<div class="canvas"></div>' }
+    expect(shapes.insert(item)).toBe(true)
+    expect(dropped).toHaveBeenCalledWith(target, null, {
+      title: '',
+      html: item.html,
+      node: true
+    })
+    expect(document.querySelectorAll('.canvas')).toHaveLength(1)
+  })
+
   it('une icône marquée pour l’édition est enregistrée sans marque, dans son paragraphe', () => {
     document.body.innerHTML =
       '<p>a ' + ICON.replace('<svg', '<svg contenteditable="false"') + ' b</p>'

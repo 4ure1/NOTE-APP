@@ -164,6 +164,8 @@ const api = {
   },
   getSnippets: () => ipcRenderer.invoke('get-snippets'),
   saveSnippets: (content: string) => ipcRenderer.invoke('save-snippets', content),
+  getNoteShapes: () => ipcRenderer.invoke('get-note-shapes'),
+  saveNoteShapes: (shapes: unknown) => ipcRenderer.invoke('save-note-shapes', shapes),
   onSnippetsUpdated: (callback: () => void) => {
     const sub = () => callback()
     ipcRenderer.on('snippets-updated', sub)

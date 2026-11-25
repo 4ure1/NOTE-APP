@@ -27,6 +27,7 @@ import { createPreviewEditing } from '../utils/previewEditing'
 import { createAutoPairs } from '../utils/autoPairs'
 import { createCanvasGeometry } from '../utils/canvasGeometry'
 import { installCanvasEditor } from '../utils/canvasEditor'
+import { createShapeKit } from '../utils/shapeKit'
 import { installBlockDrag } from '../utils/blockDrag'
 import { createUndoHistory } from '../utils/undoHistory'
 import { installTableTools } from '../utils/tableTools'
@@ -492,6 +493,8 @@ export const prepareHtmlPreview = (
         var pendingPair = '';
         var createCanvasGeometry = ${createCanvasGeometry.toString()};
         var installCanvasEditor = ${installCanvasEditor.toString()};
+        // Formes d'un canvas : src/shared/shapeKit.ts (fonction autonome)
+        var createShapeKit = ${createShapeKit.toString()};
         // Accroche aux voisins, rangement : src/shared/snapping.ts (fonction autonome)
         var createSnapping = ${createSnapping.toString()};
         var snapping = createSnapping();
@@ -588,6 +591,8 @@ export const prepareHtmlPreview = (
         var canvasEditor = installCanvasEditor(document, {
           geometry: createCanvasGeometry(),
           snapping: snapping,
+          shapes: createShapeKit(),
+          onSaveShape: function(shape) { window.parent.postMessage({ type: 'NF_SAVE_SHAPE', shape: shape }, '*'); },
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
@@ -636,7 +641,9 @@ export const prepareHtmlPreview = (
           insertFragment: function(fragment) { previewEditing.insertFragment(document, fragment); },
           quietly: function(run) { undoPaused = true; try { run(); } finally { undoPaused = false; } },
           drop: blockDrag,
-          dropInCanvas: function(canvas, at, content) { canvasEditor.dropNode(canvas, at, content); }
+          dropInCanvas: function(canvas, at, content) { canvasEditor.dropNode(canvas, at, content); },
+          currentCanvas: function() { return canvasEditor.current(); },
+          enterCanvas: function(canvas) { canvasEditor.enter(canvas); }
         });
 
         // Pas d'envoi au blur : quitter l'aperçu ne doit jamais enregistrer la note.
@@ -2427,6 +2434,8 @@ export const prepareHtmlPreview = (
             if (event.data.item) previewInsert.insert(event.data.item);
           } else if (event.data.type === 'NF_INSERT_DRAG' && event.source === window.parent) {
             if (event.data.item) previewInsert.drag(event.data.phase, event.data.x, event.data.y, event.data.item);
+          } else if (event.data.type === 'NF_SHAPE_SAVED' && event.source === window.parent) {
+            canvasEditor.shapeSaved(event.data.done === true);
           } else if (event.data.type === 'NF_CODE_TOKENS' && event.source === window.parent) {
             codeColors.receive(event.data.blocks);
           } else if (event.data.type === 'SET_SHORTCUTS') {

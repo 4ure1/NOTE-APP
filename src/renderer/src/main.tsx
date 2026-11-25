@@ -11,6 +11,7 @@ import App from './App'
 import { applySavedAppTheme } from './utils/appTheme'
 import { swapVaultSession } from '../../shared/vaultSession'
 import { installCodeTokensResponder } from './utils/codeTokensResponder'
+import { installShapeSaver } from './utils/myShapes'
 import { APP_NAME, AUTHOR_GITHUB, COPYRIGHT } from './utils/credits'
 
 console.info(
@@ -22,6 +23,8 @@ console.info(
 applySavedAppTheme()
 // Couleurs du code dans les aperçus (analyse côté app, rien n'est écrit dans la note)
 installCodeTokensResponder(window)
+// « Ajouter à Mes formes » depuis un aperçu
+installShapeSaver(window)
 
 // Notes ouvertes et dossiers dépliés : ceux du coffre ouvert (src/shared/vaultSession.ts), avant l'affichage
 async function restoreVaultSession(): Promise<void> {

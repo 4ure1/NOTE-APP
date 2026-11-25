@@ -59,7 +59,7 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   rechargée ; retour à l'ancien coffre si ça échoue. Un handler qui attend (`await`) garde `NOTES_DIR` dans une constante ;
   un état en mémoire du main doit être lié à son dossier (`undoManagerFor`, plans de renommage). Notes ouvertes et
   dossiers dépliés par coffre : `src/shared/vaultSession.ts`.
-- Données à l'exécution, toutes dans le dossier de notes : `.trash/`, `.history/`, `.snippets/snippets.json`,
+- Données à l'exécution, toutes dans le dossier de notes : `.trash/`, `.history/`, `.snippets/snippets.json`, `.snippets/shapes.json`,
   `.templates/`, `.recovery/` (temporaires orphelins récupérés au démarrage), `.theme/notes.css` (copie de
   `theme.css` réécrite au démarrage si elle diffère), `.config.json`.
   Temporaires d'écriture : `.<nom>.<pid>-<aléa>.nftmp`, nettoyés au démarrage (`cleanupTempFiles`).
@@ -189,6 +189,11 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   flèche part du haut (`makeTopRoom`), barre de carte jamais sur un point de bord (`placeBar`).
   Poignées de taille : coin bas-droit d'une carte (largeur + `min-height`), coin bas-droit du canvas (hauteur, et
   largeur jusqu'à la pleine largeur). Cartes d'une rangée `.nodes` (flex) : poignée de taille dans `blockDrag.ts`.
+- Formes : carte de canvas `.node.shape.sh-<type>` (réglages `shm-hollow`, `shm-dashed`, `shm-w1/3/5`), contour `svg.shape-bg`
+  statique, redessiné par `createShapeKit` (`src/shared/shapeKit.ts`, autonome) seulement dans `relayout`. Les flèches
+  s'accrochent au contour (`anchorOf`). Un élément de barre `node: true` porte un canvas complet ; dans un canvas
+  (`canvasEditor.current()`), seule sa carte est posée. Bibliothèque et « Mes formes » : `src/shared/noteShapes.ts`
+  (données, jamais du HTML), `.snippets/shapes.json` par coffre (`src/main/shapesStore.ts`), message `NF_SAVE_SHAPE`.
 - Barre d'insertion (notes HTML) : `components/InsertBar.tsx` (ruban, rail ou panneau, choix dans Paramètres › Éditeur,
   état dans `utils/insertBar.ts`), autour de `CodeWorkspace` et de l'iframe plein écran (`InsertFrame` : même place dans
   l'arbre, l'aperçu n'est pas rechargé). Ctrl+Maj+A (`toggle-insert-bar`) l'affiche, plein écran compris. Les éléments

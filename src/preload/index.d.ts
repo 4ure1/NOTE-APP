@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import type { SavedShape } from '../shared/noteShapes'
 import { RenameOperationPlan } from '../shared/linkUpdater'
 import { NoteTemplate, TemplateContext } from '../shared/sessionDetector'
 import { PdfAnnotation } from '../shared/pdfAnnotations'
@@ -190,6 +191,13 @@ interface CustomAPI {
   onAgentStep: (callback: (step: any) => void) => () => void
   getSnippets: () => Promise<{ snippets: any[]; trigger: string; error?: string }>
   saveSnippets: (content: string) => Promise<boolean>
+  // « Mes formes » du coffre (.snippets/shapes.json)
+  getNoteShapes: () => Promise<
+    { success: true; shapes: SavedShape[] } | { success: false; error: string }
+  >
+  saveNoteShapes: (
+    shapes: SavedShape[]
+  ) => Promise<{ success: true; shapes: SavedShape[] } | { success: false; error: string }>
   onSnippetsUpdated: (callback: () => void) => () => void
   aiOllamaInlineComplete: (prompt: string, modelName?: string) => Promise<{ text: string }>
   getNoteHistory: (

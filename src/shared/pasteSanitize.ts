@@ -70,7 +70,7 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
   // Classes du thème des notes (theme.css) : gardées
   // Mise en forme (barre de mise en forme, alignement, bordures) : reconnue par son préfixe
   const STYLE_CLASS =
-    /^(hl-(yellow|green|blue|pink|orange)|ff-(serif|sans|mono)|fs-(small|large|xlarge|[0-9]{1,2})|ta-(left|center|right|justify)|al-(left|center|right)|bd|bd-(red|orange|yellow|green|teal|blue|purple|brown|dashed|dotted|double|thick|square|pill)|language-[a-z0-9+#-]{1,20})$/
+    /^(hl-(yellow|green|blue|pink|orange)|ff-(serif|sans|mono)|fs-(small|large|xlarge|[0-9]{1,2})|ta-(left|center|right|justify)|al-(left|center|right)|bd|bd-(red|orange|yellow|green|teal|blue|purple|brown|dashed|dotted|double|thick|square|pill)|language-[a-z0-9+#-]{1,20}|shape|sh-[a-z]{2,10}|shm-(hollow|dashed|w[135]))$/
   const THEME_CLASSES = [
     'base',
     'b',

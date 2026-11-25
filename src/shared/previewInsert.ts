@@ -14,6 +14,8 @@ export interface PreviewInsertItem {
   prefix?: string
   html?: string
   icon?: boolean
+  /** Forme : html est un canvas qui la contient ; dans un canvas, seule sa carte est posée. */
+  node?: boolean
 }
 
 interface DropSpot {
@@ -41,9 +43,13 @@ export interface PreviewInsertOptions {
   }
   dropInCanvas: (
     canvas: Element,
-    at: { clientX: number; clientY: number },
-    content: { title: string; html: string }
+    at: { clientX: number; clientY: number } | null,
+    content: { title: string; html: string; node?: boolean }
   ) => void
+  /** Canvas où l'on travaille, ou null. */
+  currentCanvas?: () => Element | null
+  /** Un canvas vient d'être posé avec sa première forme. */
+  enterCanvas?: (canvas: Element) => void
 }
 
 export interface PreviewInsert {
@@ -201,6 +207,15 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
     if (closed) paragraphAfter(closed)
   }
 
+  /** Le canvas d'une forme va après le paragraphe du curseur : il ne coupe pas une phrase en deux. */
+  function leaveText(): void {
+    const sel = doc.getSelection()
+    const at = sel && sel.rangeCount ? sel.getRangeAt(0).startContainer : null
+    const el = at ? (at.nodeType === 1 ? (at as Element) : at.parentElement) : null
+    const block = el ? el.closest('p, h1, h2, h3, h4, h5, h6, ul, ol') : null
+    if (block && (block.textContent || '').split(ZWSP).join('').trim()) paragraphAfter(block)
+  }
+
   /** Insère à l'endroit du curseur (déjà placé). */
   function write(item: PreviewInsertItem): boolean {
     if (item.kind === 'snippet') {
@@ -210,7 +225,14 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
       return true
     }
     if (!item.html) return false
+    const known = item.node ? Array.from(doc.querySelectorAll('.canvas')) : []
     options.insertFragment(fragmentOf(item.html))
+    if (item.node) {
+      const added = Array.from(doc.querySelectorAll('.canvas')).find((c) => known.indexOf(c) === -1)
+      if (added && options.enterCanvas) options.enterCanvas(added)
+      options.onChange()
+      return true
+    }
     // Paragraphe créé pour l'accueillir : son <br> de remplissage n'a plus lieu d'être
     const sel = doc.getSelection()
     const at = sel && sel.rangeCount ? sel.getRangeAt(0).startContainer : null
@@ -226,10 +248,16 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
     if (!options.isEnabled()) return false
     if (item.kind === 'snippet' && !(item.prefix && options.resolve(item.prefix))) return false
     if (view) view.focus()
+    const working = item.node && options.currentCanvas ? options.currentCanvas() : null
+    if (working) {
+      options.dropInCanvas(working, null, canvasContent(item)!)
+      return true
+    }
     options.beforeChange()
     let done = false
     options.quietly(() => {
       ensureCaret()
+      if (item.node) leaveText()
       done = write(item)
     })
     return done
@@ -240,12 +268,21 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
       const snippet = item.prefix ? options.resolve(item.prefix) : null
       return snippet ? options.preview(snippet) : null
     }
-    return item.html ? fragmentOf(item.html) : null
+    if (!item.html) return null
+    const content = fragmentOf(item.html)
+    // Fantôme d'une forme : sa carte seule
+    const node = item.node ? (content.querySelector('.node') as HTMLElement | null) : null
+    if (!node) return content
+    const alone = doc.createDocumentFragment()
+    node.style.left = '0'
+    node.style.top = '0'
+    alone.appendChild(node)
+    return alone
   }
 
   /** Élément factice de la même sorte, pour viser (un tableau ne va pas dans une case…). */
   function sampleOf(item: PreviewInsertItem): Element {
-    const content = contentOf(item)
+    const content = item.node && item.html ? fragmentOf(item.html) : contentOf(item)
     const first = content ? content.firstElementChild : null
     const inline = !first || ['svg', 'IMG', 'SPAN'].indexOf(first.nodeName) !== -1
     return inline ? doc.createElement('p') : first!
@@ -268,7 +305,8 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
       ghost.setAttribute(HELPER, 'true')
       ghost.setAttribute('contenteditable', 'false')
       ghost.style.cssText =
-        'padding:8px 12px;max-width:340px;max-height:220px;' + (item.icon ? '' : 'width:320px;')
+        'padding:8px 12px;max-width:340px;max-height:220px;' +
+        (item.icon || item.node ? '' : 'width:320px;')
       ghost.appendChild(content)
       doc.documentElement.appendChild(ghost)
       ghostFor = key
@@ -276,15 +314,18 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
     ghost.style.transform = 'translate3d(' + (x + 12) + 'px,' + (y + 12) + 'px,0)'
   }
 
-  function canvasAt(x: number, y: number): Element | null {
+  function canvasAt(x: number, y: number, overCards: boolean): Element | null {
     const el = doc.elementFromPoint(x, y)
     if (!el || !el.closest) return null
     const canvas = el.closest('.canvas')
-    return canvas && !el.closest('.canvas > .node') ? canvas : null
+    return canvas && (overCards || !el.closest('.canvas > .node')) ? canvas : null
   }
 
   /** Ce qu'une icône ou une carte devient dans un canvas ; null pour les autres éléments. */
-  function canvasContent(item: PreviewInsertItem): { title: string; html: string } | null {
+  function canvasContent(
+    item: PreviewInsertItem
+  ): { title: string; html: string; node?: boolean } | null {
+    if (item.node && item.html) return { title: '', html: item.html, node: true }
     if (item.icon && item.html) return { title: item.label || '', html: item.html }
     if (item.kind === 'snippet' && (item.prefix === 'step' || item.prefix === 'cardf-3')) {
       return { title: 'Nouvelle carte', html: '' }
@@ -303,7 +344,7 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
       options.drop.clearDrop()
       return false
     }
-    const canvas = canvasContent(item) ? canvasAt(x, y) : null
+    const canvas = canvasContent(item) ? canvasAt(x, y, !!item.node) : null
     if (phase === 'move') {
       showGhost(item, x, y)
       if (canvas) options.drop.clearDrop()

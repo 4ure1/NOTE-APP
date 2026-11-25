@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createCanvasGeometry, type CanvasBox } from './canvasGeometry'
 import { installCanvasEditor } from './canvasEditor'
 import { cleanPreviewDocument } from './previewClean'
+import { createShapeKit } from './shapeKit'
+import { SHAPE_GROUPS, shapeCanvasHtml, styleOfModel } from './noteShapes'
 
 const geo = createCanvasGeometry()
 
@@ -205,5 +207,148 @@ describe('installCanvasEditor', () => {
       measure
     })
     expect(ed.connect(canvas(), node('1'), 'bottom', node('2'), 'top')).not.toBeNull()
+  })
+})
+
+describe('formes d’un canvas', () => {
+  const measure = (el: Element): CanvasBox => {
+    const st = (el as HTMLElement).style
+    return {
+      x: parseFloat(st.left) || 0,
+      y: parseFloat(st.top) || 0,
+      w: parseFloat(st.width) || 200,
+      h: parseFloat(st.minHeight) || 100
+    }
+  }
+  const html = (type: string): string =>
+    shapeCanvasHtml(
+      styleOfModel(SHAPE_GROUPS.flatMap((g) => g.items).find((m) => m.type === type)!)
+    )
+  const onChange = vi.fn()
+  const onSaveShape = vi.fn()
+  let editor: ReturnType<typeof installCanvasEditor>
+  const canvas = (): Element => document.querySelector('.canvas')!
+  const drop = (type: string): HTMLElement =>
+    editor.dropNode(canvas(), null, {
+      title: '',
+      html: html(type),
+      node: true
+    }) as HTMLElement
+
+  beforeEach(() => {
+    document.head.innerHTML = ''
+    document.body.innerHTML =
+      '<p>x</p><div class="canvas" style="height: 300px;">\n' +
+      '  <svg class="canvas-links"></svg>\n' +
+      '  <div class="node red" data-node="1" style="left: 24px; top: 40px; width: 200px;">A</div>\n' +
+      '</div>'
+    onChange.mockClear()
+    onSaveShape.mockClear()
+    editor = installCanvasEditor(document, {
+      geometry: geo,
+      onChange,
+      isEnabled: () => true,
+      measure,
+      shapes: createShapeKit(),
+      onSaveShape
+    })
+  })
+
+  it('posée à la première place libre, avec son propre numéro', () => {
+    const a = drop('diamond')
+    const b = drop('rect')
+    expect([a.dataset.node, b.dataset.node]).toEqual(['2', '3'])
+    const boxes = Array.from(canvas().querySelectorAll('.node')).map(measure)
+    boxes.forEach((m, i) =>
+      boxes.slice(i + 1).forEach((o) => {
+        const apart = m.x + m.w <= o.x || o.x + o.w <= m.x || m.y + m.h <= o.y || o.y + o.h <= m.y
+        expect(apart).toBe(true)
+      })
+    )
+    expect(canvas().querySelectorAll('.canvas')).toHaveLength(0)
+    expect(onChange).toHaveBeenCalledTimes(2)
+    expect(editor.current()).toBe(canvas())
+  })
+
+  it('une flèche part du contour d’un triangle, pas du coin de sa boîte', () => {
+    const tri = drop('tri')
+    tri.style.cssText = 'left: 400px; top: 100px; width: 120px; min-height: 100px;'
+    const link = editor.connect(canvas(), tri, 'left', canvas().querySelector('.red')!, 'right')!
+    expect(link.querySelector('.link-line')!.getAttribute('d')).toMatch(/^M 430 150 C/)
+  })
+
+  it('contour redessiné quand la taille change', () => {
+    const rect = drop('rect')
+    rect.style.width = '300px'
+    editor.relayout(canvas())
+    expect(rect.querySelector('path')!.getAttribute('d')).toBe('M 0 0 H 300 V 70 H 0 Z')
+  })
+
+  it('barre : fond, tirets, épaisseur, copie, Mes formes', () => {
+    const rect = drop('rect')
+    const press = (act: string): void => {
+      document
+        .querySelector('.nf-cv-bar [data-act="' + act + '"]')!
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    }
+    press('fill')
+    press('dash')
+    press('width')
+    expect(rect.className).toBe('node shape sh-rect blue shm-hollow shm-dashed shm-w3')
+    rect.querySelector('p')!.textContent = 'Bonjour'
+    press('save')
+    expect(onSaveShape).toHaveBeenCalledWith({
+      type: 'rect',
+      w: 140,
+      h: 70,
+      color: 'blue',
+      mods: ['shm-hollow', 'shm-dashed', 'shm-w3'],
+      text: 'Bonjour',
+      name: 'Bonjour'
+    })
+    press('add')
+    const copies = canvas().querySelectorAll('.sh-rect')
+    expect(copies).toHaveLength(2)
+    expect(copies[1].getAttribute('data-node')).toBe('3')
+    expect(copies[1].className).toBe(rect.className)
+  })
+
+  it('Retour arrière au début du texte : rien n’est effacé ; au milieu : laissé au navigateur', () => {
+    const rect = drop('rect')
+    const p = rect.querySelector('p')!
+    p.textContent = 'ab'
+    const back = (offset: number): boolean => {
+      const r = document.createRange()
+      r.setStart(p.firstChild!, offset)
+      r.collapse(true)
+      document.getSelection()!.removeAllRanges()
+      document.getSelection()!.addRange(r)
+      const e = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+      p.dispatchEvent(e)
+      return e.defaultPrevented
+    }
+    expect(back(0)).toBe(true)
+    expect(back(1)).toBe(false)
+  })
+
+  it('carte ordinaire posée dans un canvas : comme avant', () => {
+    const card = editor.dropNode(
+      canvas(),
+      { clientX: 300, clientY: 200 },
+      { title: 'Carte', html: '' }
+    )
+    expect(card.querySelector('.node-title')!.textContent).toBe('Carte')
+    expect(card.querySelector('.shape-bg')).toBeNull()
+  })
+
+  it('rien de l’interface n’est enregistré', () => {
+    drop('cloud')
+    const out = cleanPreviewDocument(document, {
+      hadHtmlTag: false,
+      hadDoctype: false,
+      originalBodyStyle: null
+    })
+    expect(out).toContain('class="shape-bg"')
+    expect(out).not.toContain('nf-cv')
   })
 })

@@ -16,6 +16,7 @@
 import type { CanvasBox, CanvasGeometry, CanvasPoint, CanvasSide } from './canvasGeometry'
 
 import type { AlignKind, SnapGuide, Snapping } from './snapping'
+import type { ShapeKit } from './shapeKit'
 
 export interface CanvasEditorOptions {
   geometry: CanvasGeometry
@@ -27,6 +28,10 @@ export interface CanvasEditorOptions {
   measure?: (node: Element) => CanvasBox
   /** Accroche aux voisins et rangement ; absent : déplacement libre, pas de rangement. */
   snapping?: Snapping
+  /** Formes (.node.shape) ; absent : traitées comme des cartes. */
+  shapes?: ShapeKit
+  /** Bouton « Ajouter à Mes formes » ; absent : pas de bouton. */
+  onSaveShape?: (shape: Record<string, unknown>) => void
 }
 
 export type CanvasArrange = AlignKind | 'same-width' | 'same-height' | 'spread-x' | 'spread-y'
@@ -35,12 +40,18 @@ export interface CanvasEditor {
   /** Cartes sélectionnées (Ctrl+clic, clic sur la poignée, cadre tiré dans le vide). */
   select(nodes: Element[]): void
   selected(): Element[]
-  /** Nouvelle carte à l'endroit d'un dépôt ; html : icône (carte sans cadre). */
+  /** Nouvelle carte à l'endroit d'un dépôt ; html : icône (carte sans cadre), ou carte toute faite (node : forme). */
   dropNode(
     canvas: Element,
-    at: { clientX: number; clientY: number },
-    content: { title: string; html: string }
+    at: { clientX: number; clientY: number } | null,
+    content: { title: string; html: string; node?: boolean }
   ): Element
+  /** Canvas où l'on travaille (dernier clic, curseur, sélection), pour y poser une forme. */
+  current(): Element | null
+  /** Réponse à onSaveShape : le bouton le montre un instant. */
+  shapeSaved(done: boolean): void
+  /** Curseur dans une forme qui vient d'être posée avec son canvas. */
+  enter(canvas: Element): void
   /** Aligne, égalise ou répartit les cartes sélectionnées. */
   arrange(action: CanvasArrange): void
   /** Recalcule les flèches d'un canvas (et retire celles dont une carte a disparu). */
@@ -72,6 +83,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
   // Distance d'accroche aux voisins, en pixels d'écran (Alt l'ignore)
   const SNAP = 6
   const snapping = options.snapping
+  const shapes = options.shapes
   const view = doc.defaultView
   const before = (): void => {
     if (options.beforeChange) options.beforeChange()
@@ -211,6 +223,28 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     )
   }
 
+  function isShape(node: Element | null): node is HTMLElement {
+    return !!node && node.classList.contains('shape')
+  }
+
+  /** Point d'accroche d'un bord : sur le contour d'une forme, sinon au milieu du bord de la carte. */
+  function anchorOf(node: Element, side: CanvasSide): CanvasPoint {
+    const box = measure(node)
+    const type = shapes ? shapes.typeOf(node) : ''
+    if (!shapes || !type) return geo.anchor(box, side)
+    const p = shapes.anchor(type, side)
+    return { x: box.x + box.w * p.x, y: box.y + box.h * p.y }
+  }
+
+  function drawShapes(canvas: Element): void {
+    if (!shapes) return
+    nodesOf(canvas).forEach((n) => {
+      if (!isShape(n)) return
+      const b = measure(n)
+      shapes.draw(n, b.w, b.h)
+    })
+  }
+
   function layoutLink(canvas: Element, link: Element): boolean {
     const from = geo.parseEnd(link.getAttribute('data-from'))
     const to = geo.parseEnd(link.getAttribute('data-to'))
@@ -218,9 +252,9 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     const b = to && nodeById(canvas, to.node)
     if (!from || !to || !a || !b) return false
     const path = geo.linkPath(
-      geo.anchor(measure(a), from.side),
+      anchorOf(a, from.side),
       from.side,
-      geo.anchor(measure(b), to.side),
+      anchorOf(b, to.side),
       to.side,
       boundsOf(canvas)
     )
@@ -230,6 +264,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
   }
 
   function relayout(canvas: Element): void {
+    drawShapes(canvas)
     linksOf(canvas).forEach((link) => {
       if (!layoutLink(canvas, link)) {
         if (link === selectedLink) selectLink(null)
@@ -325,13 +360,60 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     return node
   }
 
+  /** Première place libre d'un canvas pour une carte de w × h px. */
+  function freePlace(canvas: Element, w: number, h: number): CanvasPoint {
+    const boxes = nodesOf(canvas).map(measure)
+    const width = Math.max(canvas.clientWidth || 700, w + 48)
+    const bottom = boxes.reduce((m, b) => Math.max(m, b.y + b.h), 0)
+    for (let y = 40; y <= bottom + 24; y += 20) {
+      for (let x = 24; x + w <= width - 24; x += 20) {
+        const free = boxes.every(
+          (b) =>
+            x + w + 20 <= b.x || x >= b.x + b.w + 20 || y + h + 20 <= b.y || y >= b.y + b.h + 20
+        )
+        if (free) return { x, y }
+      }
+    }
+    return { x: 24, y: bottom ? bottom + 24 : 40 }
+  }
+
+  /** Copie d'une carte, avec un nouveau numéro. */
+  function addCopy(canvas: Element, source: Element, after: Element | null): HTMLElement {
+    const node = source.cloneNode(true) as HTMLElement
+    node.removeAttribute('data-node')
+    if (after) insertAfterIndented(after, node)
+    else appendIndented(canvas, node)
+    idOf(canvas, node)
+    return node
+  }
+
   function dropNode(
     canvas: Element,
-    at: { clientX: number; clientY: number },
-    content: { title: string; html: string }
+    at: { clientX: number; clientY: number } | null,
+    content: { title: string; html: string; node?: boolean }
   ): Element {
     before()
-    const p = local(canvas, at)
+    if (content.node) {
+      const template = doc.createElement('template')
+      template.innerHTML = content.html
+      const source = template.content.querySelector('.node')
+      if (source) {
+        const shape = addCopy(canvas, source, null)
+        const b = measure(shape)
+        const w = b.w || parseFloat(shape.style.width) || 140
+        const h = b.h || parseFloat(shape.style.minHeight) || 70
+        const point = at ? local(canvas, at) : null
+        const place = point ? { x: point.x - w / 2, y: point.y - h / 2 } : freePlace(canvas, w, h)
+        shape.style.left = Math.max(0, Math.round(place.x)) + 'px'
+        shape.style.top = Math.max(0, Math.round(place.y)) + 'px'
+        growCanvas(canvas)
+        relayout(canvas)
+        enterNode(shape)
+        options.onChange()
+        return shape
+      }
+    }
+    const p = at ? local(canvas, at) : freePlace(canvas, 230, 90)
     const node = addNode(canvas, null, p) as HTMLElement
     const title = node.querySelector('.node-title')
     if (title) title.textContent = content.title
@@ -351,6 +433,43 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     showUi(node)
     options.onChange()
     return node
+  }
+
+  function copyBeside(canvas: Element, source: Element): Element {
+    const b = measure(source)
+    const copy = addCopy(canvas, source, source)
+    copy.style.left = Math.round(b.x + b.w + 60) + 'px'
+    return copy
+  }
+
+  const WIDTHS = ['', 'shm-w3', 'shm-w5', 'shm-w1']
+  function cycleWidth(node: Element): void {
+    const current = WIDTHS.find((c) => c && node.classList.contains(c)) || ''
+    if (current) node.classList.remove(current)
+    const next = WIDTHS[(WIDTHS.indexOf(current) + 1) % WIDTHS.length]
+    if (next) node.classList.add(next)
+  }
+
+  /** Forme décrite par ses réglages, pour « Mes formes » (jamais son HTML). */
+  function describeShape(node: Element): Record<string, unknown> {
+    const b = measure(node)
+    const lines = Array.from(node.children)
+      .filter((c) => !c.classList.contains('shape-bg'))
+      .map((c) => (c.textContent || '').split(String.fromCharCode(8203)).join('').trim())
+    const text = lines.join('\n').trim()
+    const mods: string[] = []
+    node.classList.forEach((c) => {
+      if (c.indexOf('shm-') === 0) mods.push(c)
+    })
+    return {
+      type: shapes ? shapes.typeOf(node) : '',
+      w: b.w,
+      h: b.h,
+      color: colorOf(node),
+      mods,
+      text,
+      name: text.split('\n')[0]
+    }
   }
 
   function removeNode(node: Element): void {
@@ -547,6 +666,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     zoom: number
     box: CanvasBox
     moved: boolean
+    /** Forme tirée par son milieu : l'annulation n'est notée qu'au premier vrai mouvement. */
+    body?: boolean
   } = null
   // Cartes sélectionnées d'un même canvas, et leur barre d'actions
   let chosen: Element[] = []
@@ -585,6 +706,9 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       'background:#202024;border:1px solid rgba(255,255,255,0.14);box-shadow:0 4px 14px rgba(0,0,0,0.45);pointer-events:auto;}',
       '.nf-cv-bar button{all:unset;width:22px;height:22px;line-height:22px;text-align:center;border-radius:5px;',
       'font:13px/22px "Segoe UI",sans-serif;color:#d4d4d8;cursor:pointer;}',
+      '.nf-cv-bar button svg{display:inline-block;vertical-align:-2px;}',
+      '.nf-cv-frame:not(.nf-shape) .nf-cv-only-shape{display:none;}',
+      '.nf-cv-bar button.nf-on{background:rgba(56,189,248,0.22);color:#fff;}',
       '.nf-cv-bar button:hover{background:rgba(56,189,248,0.18);color:#fff;}',
       '.nf-cv-bar button[data-act="move"]{cursor:grab;}',
       '.nf-cv-grip{position:absolute;left:-26px;top:2px;width:18px;height:24px;border-radius:5px;display:flex;',
@@ -636,18 +760,50 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       })
       const bar = doc.createElement('div')
       bar.className = 'nf-cv-bar'
-      const buttons: Array<[string, string, string]> = [
-        ['move', '⠿', 'Déplacer la carte'],
+      const icon = (d: string): string =>
+        '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        d +
+        '</svg>'
+      const buttons: Array<[string, string, string, string?]> = [
+        ['move', '⠿', 'Déplacer'],
         ['color', '◐', 'Changer la couleur'],
+        [
+          'fill',
+          icon(
+            '<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor" fill-opacity=".4"/>'
+          ),
+          'Fond',
+          'shape'
+        ],
+        ['dash', icon('<path d="M1.5 8h3M6.5 8h3M11.5 8h3"/>'), 'Tirets', 'shape'],
+        [
+          'width',
+          icon(
+            '<path d="M2 4h12" stroke-width="1"/><path d="M2 8h12" stroke-width="2"/><path d="M2 12.5h12" stroke-width="3"/>'
+          ),
+          'Épaisseur du trait',
+          'shape'
+        ],
         ['add', '+', 'Nouvelle carte à côté'],
-        ['delete', '×', 'Supprimer la carte et ses flèches']
+        ['delete', '×', 'Supprimer, avec ses flèches']
       ]
-      buttons.forEach(([act, label, title]) => {
+      if (options.onSaveShape) {
+        buttons.splice(6, 0, [
+          'save',
+          icon('<path d="M4 2.5h8v11L8 10.4 4 13.5z"/>'),
+          'Ajouter à Mes formes',
+          'shape'
+        ])
+      }
+      buttons.forEach(([act, label, title, only]) => {
         const b = doc.createElement('button')
         b.setAttribute('data-act', act)
         b.setAttribute('type', 'button')
         b.title = title
-        b.textContent = label
+        b.setAttribute('aria-label', title)
+        b.innerHTML = label
+        if (only) b.className = 'nf-cv-only-' + only
         bar.appendChild(b)
       })
       frame.appendChild(bar)
@@ -715,12 +871,24 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     frame.style.width = b.w + 'px'
     frame.style.height = b.h + 'px'
     frame.style.display = 'block'
-    const pos: Record<string, [string, string]> = {
-      top: ['50%', '0%'],
-      right: ['100%', '50%'],
-      bottom: ['50%', '100%'],
-      left: ['0%', '50%']
+    const type = shapes ? shapes.typeOf(node) : ''
+    frame.classList.toggle('nf-shape', !!type)
+    const pressed: Record<string, boolean> = {
+      fill: !node.classList.contains('shm-hollow'),
+      dash: node.classList.contains('shm-dashed')
     }
+    Object.keys(pressed).forEach((act) => {
+      const b = frame!.querySelector('[data-act="' + act + '"]')
+      if (b) b.classList.toggle('nf-on', pressed[act])
+    })
+    const pos: Record<string, [string, string]> = {}
+    geo.SIDES.forEach((side) => {
+      const a = anchorOf(node, side)
+      pos[side] = [
+        b.w ? Math.round(((a.x - b.x) / b.w) * 1000) / 10 + '%' : '50%',
+        b.h ? Math.round(((a.y - b.y) / b.h) * 1000) / 10 + '%' : '50%'
+      ]
+    })
     Array.from(frame.querySelectorAll('.nf-cv-handle')).forEach((h) => {
       const p = pos[h.getAttribute('data-side') || 'top']
       ;(h as HTMLElement).style.left = p[0]
@@ -895,7 +1063,8 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
   }
 
   function focusTitle(node: Element): void {
-    const title = node.querySelector('.node-title')
+    const title =
+      node.querySelector('.node-title') || (isShape(node) ? node.querySelector('p') : null)
     const sel = doc.getSelection()
     if (title && sel) {
       const r = doc.createRange()
@@ -903,6 +1072,81 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       sel.removeAllRanges()
       sel.addRange(r)
     }
+  }
+
+  function enterNode(node: Element): void {
+    active = node.parentElement
+    showUi(node)
+    focusTitle(node)
+  }
+
+  // Canvas où l'on travaille : dernier clic dans un canvas, tant qu'on n'a pas cliqué ailleurs
+  let active: Element | null = null
+  function current(): Element | null {
+    if (chosen.length && chosen[0].isConnected) return chosen[0].parentElement
+    if (active && active.isConnected) return active
+    const sel = doc.getSelection()
+    const at = sel && sel.anchorNode
+    const el = at ? (at.nodeType === 1 ? (at as Element) : at.parentElement) : null
+    return el ? el.closest('.canvas') : null
+  }
+
+  /** Curseur dans le texte d'une forme, à l'endroit cliqué (sinon à la fin). */
+  function caretIn(node: Element, e: PointerEvent): void {
+    const sel = doc.getSelection()
+    const text = Array.from(node.children)
+      .filter((c) => !c.classList.contains('shape-bg'))
+      .pop()
+    if (!sel || !text) return
+    // Texte vide : Chrome n'y place le curseur que sur une ligne (retirée à l'enregistrement)
+    if (!text.firstChild) text.appendChild(doc.createElement('br'))
+    const body = doc.body as HTMLElement
+    if (body && body.focus && doc.activeElement !== body) body.focus({ preventScroll: true })
+    const at = doc.caretRangeFromPoint ? doc.caretRangeFromPoint(e.clientX, e.clientY) : null
+    const inside =
+      at && node.contains(at.startContainer) && at.startContainer.nodeType === 3 ? at : null
+    const r = inside || doc.createRange()
+    if (!inside) {
+      const last = text.lastChild
+      if (last && last.nodeType === 3) r.setStart(last, (last.nodeValue || '').length)
+      else r.setStart(text, 0)
+    }
+    r.collapse(true)
+    sel.removeAllRanges()
+    sel.addRange(r)
+  }
+
+  /** Le curseur est déjà dans cette carte : on y écrit. */
+  function isWriting(node: Element): boolean {
+    const sel = doc.getSelection()
+    return !!sel && !!sel.anchorNode && node.contains(sel.anchorNode)
+  }
+
+  /** Retour arrière au début ou Suppr à la fin d'une forme : son contour et ses voisines restent. */
+  function guardShapeText(e: KeyboardEvent): boolean {
+    if ((e.key !== 'Backspace' && e.key !== 'Delete') || !options.isEnabled()) return false
+    const sel = doc.getSelection()
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return false
+    const r = sel.getRangeAt(0)
+    const el =
+      r.startContainer.nodeType === 1
+        ? (r.startContainer as Element)
+        : r.startContainer.parentElement
+    const node = el ? el.closest('.canvas > .node.shape') : null
+    if (!node) return false
+    const rest = doc.createRange()
+    rest.selectNodeContents(node)
+    if (e.key === 'Backspace') rest.setEnd(r.startContainer, r.startOffset)
+    else rest.setStart(r.startContainer, r.startOffset)
+    if (rest.toString().split(String.fromCharCode(8203)).join('').trim() !== '') return false
+    // Un paragraphe vide de plus : il s'efface normalement
+    const texts = Array.from(node.children).filter((c) => !c.classList.contains('shape-bg'))
+    const own = texts.find((t) => t === el || t.contains(el))
+    const edge = e.key === 'Backspace' ? texts[0] : texts[texts.length - 1]
+    if (own && own !== edge) return false
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return true
   }
 
   // Double-clic dans le vide d'un canvas : nouvelle carte à cet endroit
@@ -937,6 +1181,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     const target = e.target as Element | null
     if (!target || !target.closest) return
     const inUi = ui && ui.contains(target)
+    active = canvasOfEvent(target)
     if (hovered && !hovered.isConnected) hideUi()
     if (inUi && target.closest('.nf-cv-canvas-resize') && ui!.parentElement) {
       e.preventDefault()
@@ -998,11 +1243,23 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
           togglePalette()
         } else if (act === 'add') {
           before()
-          const node = addNode(canvas, hovered)
+          const node = isShape(hovered) ? copyBeside(canvas, hovered) : addNode(canvas, hovered)
           growCanvas(canvas)
+          relayout(canvas)
           showUi(node)
           focusTitle(node)
           options.onChange()
+        } else if (act === 'fill' || act === 'dash') {
+          before()
+          hovered.classList.toggle(act === 'fill' ? 'shm-hollow' : 'shm-dashed')
+          placeFrame(hovered)
+          options.onChange()
+        } else if (act === 'width') {
+          before()
+          cycleWidth(hovered)
+          options.onChange()
+        } else if (act === 'save') {
+          if (options.onSaveShape) options.onSaveShape(describeShape(hovered))
         } else if (act === 'delete') {
           before()
           removeNode(hovered)
@@ -1035,6 +1292,17 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       showUi(target)
       before()
       startDrag('move', target.parentElement!, target, e)
+      return
+    }
+    // Forme : la tirer par n'importe où la déplace ; un simple clic place le curseur dans son texte
+    const form = target.closest('.canvas > .node.shape')
+    if (form && e.button === 0 && !e.shiftKey && !target.closest('a') && !isWriting(form)) {
+      e.preventDefault()
+      if (chosen.indexOf(form) === -1) setChosen([])
+      if (selectedLink) selectLink(null)
+      showUi(form)
+      startDrag('move', form.parentElement!, form, e)
+      drag!.body = true
       return
     }
     // Clic dans le vide d'un canvas : sélection de la flèche la plus proche
@@ -1112,7 +1380,10 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       const d = drag
       const dx = (e.clientX - d.startX) / d.zoom
       const dy = (e.clientY - d.startY) / d.zoom
-      if (Math.abs(dx) + Math.abs(dy) > 2) d.moved = true
+      if (!d.moved && Math.abs(dx) + Math.abs(dy) > 2) {
+        d.moved = true
+        if (d.body) before()
+      }
       const el = d.node as HTMLElement
       if (d.kind === 'marquee') {
         const p = local(d.canvas, e)
@@ -1141,8 +1412,9 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
           size = { w: snap.w, h: snap.h }
           showGuides(snap.guides)
         } else showGuides([])
-        el.style.width = Math.max(140, Math.round(size.w)) + 'px'
-        el.style.minHeight = Math.max(60, Math.round(size.h)) + 'px'
+        const least = isShape(el) ? { w: 24, h: 24 } : { w: 140, h: 60 }
+        el.style.width = Math.max(least.w, Math.round(size.w)) + 'px'
+        el.style.minHeight = Math.max(least.h, Math.round(size.h)) + 'px'
         growCanvas(d.canvas)
         relayout(d.canvas)
         placeFrame(d.node)
@@ -1164,13 +1436,13 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
         else c.style.width = Math.round(width) + 'px'
       } else if (d.kind === 'link' && d.side) {
         const p = local(d.canvas, e)
-        const from = geo.anchor(measure(d.node), d.side)
+        const from = anchorOf(d.node, d.side)
         const target = targetAt(d.canvas, p, d.node)
         let path
         if (target) {
           const box = measure(target)
           const side = geo.nearestSide(box, p)
-          path = geo.linkPath(from, d.side, geo.anchor(box, side), side, boundsOf(d.canvas))
+          path = geo.linkPath(from, d.side, anchorOf(target, side), side, boundsOf(d.canvas))
           showTarget(box)
         } else {
           path = geo.linkPath(from, d.side, p, null, boundsOf(d.canvas))
@@ -1310,6 +1582,10 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
       return
     }
     // Simple clic sur la poignée ou le bord : sélection de la carte
+    if (d.kind === 'move' && !d.moved && d.body) {
+      caretIn(d.node, e)
+      return
+    }
     if (d.kind === 'move' && !d.moved) {
       if (d.additive) toggleChosen(d.node)
       else setChosen(chosen.length === 1 && chosen[0] === d.node ? [] : [d.node])
@@ -1383,6 +1659,7 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
 
   function onKeyDown(e: KeyboardEvent): void {
     if (onChosenKey(e)) return
+    if (!selectedLink && guardShapeText(e)) return
     if (!selectedLink) return
     if (!selectedLink.isConnected) {
       selectLink(null)
@@ -1436,6 +1713,17 @@ export function installCanvasEditor(doc: Document, options: CanvasEditorOptions)
     cycleColor,
     setColor,
     dropNode,
+    current,
+    shapeSaved: (done) => {
+      const b = frame && (frame.querySelector('[data-act="save"]') as HTMLElement | null)
+      if (!b) return
+      b.style.color = done ? '#4ade80' : '#f87171'
+      setTimeout(() => b.style.removeProperty('color'), 1400)
+    },
+    enter: (canvas) => {
+      const node = nodesOf(canvas)[0]
+      if (node) enterNode(node)
+    },
     select: setChosen,
     selected: () => chosen.slice(),
     arrange

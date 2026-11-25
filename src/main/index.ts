@@ -32,6 +32,7 @@ import { APP_NAME, AUTHOR, AUTHOR_GITHUB, COPYRIGHT } from '../shared/credits'
 import { buildNewHtmlNote } from '../shared/newNoteTemplate'
 import { PHONE_MARKER } from '../shared/standaloneHtml'
 import { embedLocalAssets } from './embedAssets'
+import { readShapes, writeShapes } from './shapesStore'
 import { runVaultSwitch, type VaultSwitchResult } from './vaultSwitch'
 import { matchShortcut, sanitizeRemoteCombos, type RemoteCombo } from '../shared/shortcuts'
 import { isPdfUrl } from '../shared/pdfLink'
@@ -2743,6 +2744,26 @@ function loadSnippets(): { snippets: any[]; trigger: string; error?: string } {
 
 ipcMain.handle('get-snippets', () => {
   return loadSnippets()
+})
+
+// « Mes formes » du coffre (.snippets/shapes.json)
+ipcMain.handle('get-note-shapes', () => {
+  try {
+    return { success: true, shapes: readShapes(SNIPPETS_DIR) }
+  } catch (err) {
+    console.error('[Formes]', err)
+    return { success: false, error: err instanceof Error ? err.message : String(err) }
+  }
+})
+
+ipcMain.handle('save-note-shapes', (event, shapes: unknown) => {
+  try {
+    if (!isMainSender(event)) return { success: false, error: 'Fenêtre indisponible.' }
+    return { success: true, shapes: writeShapes(SNIPPETS_DIR, shapes) }
+  } catch (err) {
+    console.error('[Formes]', err)
+    return { success: false, error: err instanceof Error ? err.message : String(err) }
+  }
 })
 
 ipcMain.handle('save-snippets', (_event, content: string) => {

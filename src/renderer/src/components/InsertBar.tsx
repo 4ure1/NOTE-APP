@@ -19,6 +19,16 @@ import {
   type IconSize,
   type NoteIcon
 } from '../utils/noteIcons'
+import {
+  searchSavedShapes,
+  searchShapes,
+  shapeCanvasHtml,
+  shapePicture,
+  styleOfModel,
+  type SavedShape,
+  type ShapeStyle
+} from '../utils/noteShapes'
+import { removeMyShape, useMyShapes } from '../utils/myShapes'
 import { imageFileToHtml } from '../utils/insertImage'
 import { registerInsertMenu, type InsertBarLayout } from '../utils/insertBar'
 import { notifyApiError } from '../utils/apiError'
@@ -41,7 +51,7 @@ interface InsertBarProps {
   currentContent: string
 }
 
-type MenuId = 'text' | 'list' | 'table' | 'card' | 'code' | 'icons' | 'all' | 'notes'
+type MenuId = 'text' | 'list' | 'table' | 'card' | 'code' | 'shapes' | 'icons' | 'all' | 'notes'
 
 const glyph = (body: string, size = 16): React.ReactNode => (
   <svg
@@ -65,6 +75,8 @@ const GLYPHS = {
     '<rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h4a3 3 0 0 1 3 3v4"/>',
   image:
     '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-9 9"/>',
+  shapes:
+    '<path d="m12 3 4.5 7.5h-9z"/><circle cx="7" cy="17" r="4"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1"/>',
   icons:
     '<circle cx="7" cy="7" r="3.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><path d="m7 13.5 3.8 7H3.2zM17 13.5v7M13.5 17h7"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -96,6 +108,7 @@ const TOOLS: Array<{ id: MenuId | 'canvas' | 'image'; label: string } | null> = 
   { id: 'code', label: 'Code' },
   null,
   { id: 'canvas', label: 'Canvas' },
+  { id: 'shapes', label: 'Formes' },
   { id: 'image', label: 'Image' },
   { id: 'icons', label: 'Icône' },
   null,
@@ -131,6 +144,7 @@ export default function InsertBar({
   const fileRef = useRef<HTMLInputElement>(null)
   const chipRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
+  const myShapes = useMyShapes()
 
   const closeMenu = useCallback((): void => {
     setMenu(null)
@@ -408,6 +422,75 @@ export default function InsertBar({
     )
   }
 
+  const shapeItem = (id: string, label: string, style: ShapeStyle): InsertItem => ({
+    kind: 'html',
+    id: 'shape-' + id,
+    label,
+    html: shapeCanvasHtml(style),
+    node: true
+  })
+
+  const shapeButton = (id: string, label: string, style: ShapeStyle): React.ReactNode => (
+    <button
+      key={id}
+      type="button"
+      title={label}
+      aria-label={label}
+      {...itemProps(shapeItem(id, label, style))}
+    >
+      <svg
+        viewBox="0 0 34 28"
+        aria-hidden="true"
+        dangerouslySetInnerHTML={{ __html: shapePicture(style) }}
+      />
+    </button>
+  )
+
+  const savedShape = (shape: SavedShape): React.ReactNode => (
+    <span key={shape.id} className="ib-mine">
+      {shapeButton(shape.id, shape.name, shape)}
+      <button
+        type="button"
+        className="ib-remove"
+        title={'Retirer « ' + shape.name + ' »'}
+        aria-label={'Retirer « ' + shape.name + ' » de Mes formes'}
+        onClick={() => void removeMyShape(shape.id)}
+      >
+        {glyph(GLYPHS.hide, 10)}
+      </button>
+    </span>
+  )
+
+  const shapes = (search: string): React.ReactNode => {
+    const groups = searchShapes(search)
+    const mine = searchSavedShapes(myShapes, search)
+    return (
+      <>
+        {groups.map((g) => (
+          <section key={g.label} className="ib-group">
+            <h3>{g.label}</h3>
+            <div className="ib-shapes">
+              {g.items.map((m) => shapeButton(m.type + m.label, m.label, styleOfModel(m)))}
+            </div>
+          </section>
+        ))}
+        {(mine.length > 0 || !search) && (
+          <section className="ib-group">
+            <h3>Mes formes</h3>
+            {mine.length > 0 ? (
+              <div className="ib-shapes">{mine.map(savedShape)}</div>
+            ) : (
+              <div className="ib-none ib-inset">
+                Vide. Survole une forme dans un canvas, puis le marque-page de sa barre.
+              </div>
+            )}
+          </section>
+        )}
+        {groups.length === 0 && mine.length === 0 && <div className="ib-none">Aucune forme</div>}
+      </>
+    )
+  }
+
   const allSnippets = (search: string): React.ReactNode => {
     const groups = groupAllSnippets(snippets, search)
     if (!groups.length) return <div className="ib-none">Aucun snippet</div>
@@ -461,6 +544,14 @@ export default function InsertBar({
     if (id === 'card') return tiles(CARD_ITEMS)
     if (id === 'table') return tableGrid()
     if (id === 'notes') return notesBrowser
+    if (id === 'shapes') {
+      return (
+        <>
+          {searchField('Chercher une forme')}
+          <div className="ib-long">{shapes(query)}</div>
+        </>
+      )
+    }
     if (id === 'all') {
       return (
         <>
@@ -551,6 +642,10 @@ export default function InsertBar({
               {glyph(GLYPHS.image)}
               Image…
             </div>
+          </section>
+          <section>
+            <h3>Formes</h3>
+            {shapes(query)}
           </section>
           <section>
             <h3>Icônes</h3>

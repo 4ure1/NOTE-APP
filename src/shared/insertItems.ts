@@ -19,6 +19,8 @@ export interface HtmlItem {
   html: string
   /** Icône : posée dans le vide d'un canvas, elle devient une carte à relier. */
   icon?: boolean
+  /** Forme : html est un canvas qui la contient (voir previewInsert.ts). */
+  node?: boolean
 }
 
 export type InsertItem = SnippetItem | HtmlItem
