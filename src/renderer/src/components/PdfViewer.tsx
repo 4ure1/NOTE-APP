@@ -490,14 +490,6 @@ export default function PdfViewer({
           }
         }
 
-        if (!uint8Array) {
-          // Fallback fetch note-pdf://
-          const resp = await fetch(`note-pdf://notes/${encodeURIComponent(currentFilePath)}`)
-          if (resp.ok) {
-            uint8Array = new Uint8Array(await resp.arrayBuffer())
-          }
-        }
-
         if (!uint8Array || uint8Array.length === 0) {
           throw new Error('Fichier PDF introuvable ou vide')
         }

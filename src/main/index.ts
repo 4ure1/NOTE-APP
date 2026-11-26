@@ -6,7 +6,6 @@ import {
   ipcMain as electronIpcMain,
   session,
   dialog,
-  protocol,
   net,
   Menu
 } from 'electron'
@@ -1235,20 +1234,6 @@ async function applyCookiesToSession(
   )
   return count
 }
-
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: 'note-pdf',
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
-      bypassCSP: true
-    }
-  }
-])
 
 function createWindow(): void {
   // allowClipboardWrite : boutons « Copier » des sites IA et de YouTube (navigator.clipboard.writeText
@@ -3605,31 +3590,7 @@ app.whenReady().then(async () => {
 
   prepareNotesDir()
 
-  // Gestionnaire de protocole note-pdf://notes/<chemin relatif encodé> : fichiers du dossier de notes uniquement
-  protocol.handle('note-pdf', async (request) => {
-    try {
-      const url = new URL(request.url)
-      if (url.hostname !== 'notes') {
-        return new Response('Forbidden', { status: 403 })
-      }
-      const pathname = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
-      const fullPath = notePath(pathname)
-      if (fs.existsSync(fullPath)) {
-        const file = await net.fetch(pathToFileURL(fullPath).toString())
-        // Jamais gardé en cache : la même adresse désigne un autre fichier dans un autre coffre
-        const headers = new Headers(file.headers)
-        headers.set('Cache-Control', 'no-store')
-        return new Response(file.body, { status: file.status, headers })
-      }
-    } catch (e) {
-      if (e instanceof PathAccessError) {
-        console.warn('[note-pdf]', e.message)
-        return new Response('Forbidden', { status: 403 })
-      }
-      console.error('Error handling note-pdf protocol:', e)
-    }
-    return new Response('Not found', { status: 404 })
-  })
+  // Plus de protocole note-pdf : le JS d'une note (même dans un aperçu isolé) y lisait tout le coffre
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)

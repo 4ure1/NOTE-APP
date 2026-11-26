@@ -4,7 +4,7 @@ import { randomUUID } from 'crypto'
 /**
  * HTML → PDF par une fenêtre cachée. La page est servie par un protocole propre à une session jetable (rien
  * sur le disque) : une adresse data: s'arrête à 2 Mo, trop peu pour des images. Aucun accès à la session de
- * l'app (cookies, protocole note-pdf) ni aux fichiers.
+ * l'app (cookies) ni aux fichiers.
  */
 const SCHEME = 'nf-print'
 

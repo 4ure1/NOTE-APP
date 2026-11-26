@@ -6344,7 +6344,8 @@ function App() {
                   console.debug('[App]', err)
                 }
               }}
-              sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
+              // Sans allow-same-origin : le JS de la note n'atteint ni l'app ni les fichiers (chantier 3b-2)
+              sandbox="allow-scripts allow-modals allow-forms"
               style={{
                 width: '100%',
                 height: '100%',

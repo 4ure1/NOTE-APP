@@ -19,7 +19,7 @@ import {
 } from '../utils/appTheme'
 import { previewRefreshDelay } from '../utils/previewDelay'
 // MathJax local, en SVG : ce paquet n'a pas besoin de fichiers de polices à part (hors ligne)
-import mathJaxUrl from 'mathjax/es5/tex-svg.js?url'
+import mathJaxSource from 'mathjax/es5/tex-svg.js?raw'
 import { isCodePointerActive, isUserScrollIntent } from '../utils/scrollIntent'
 import { buildSnippetFragment } from '../utils/snippetFields'
 import { generateDynamicSnippets } from '../utils/dynamicSnippets'
@@ -53,6 +53,7 @@ import { previewMatchesNote } from '../utils/noteSaveGuard'
 import { notifyApiError } from '../utils/apiError'
 import { frameShowsFile, PREVIEW_FRAME_ATTR, receivePreviewMessage } from '../utils/previewMessages'
 import { readAppMessage } from '../utils/previewProtocol'
+import { insertAtDocumentStart, installMemoryStorage } from '../utils/previewStorage'
 
 loader.config({ monaco })
 
@@ -151,6 +152,10 @@ const injectSourceLines = (html: string): string => {
 export const PREVIEW_LOADING_SRCDOC =
   '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body style="margin:0;background:#09090b"></body></html>'
 
+// Aperçu isolé (origine opaque) : un script file:// y est refusé, MathJax est donc écrit dans le document
+const MATHJAX_INLINE = mathJaxSource.replace(/<\/script/gi, '<\\/script')
+const STORAGE_SHIM = `<script data-injected-preview-helpers="true">(${installMemoryStorage.toString()})(window);</script>`
+
 // Helper exportable pour préparer le document HTML avec MathJax conditionnel, écouteur Esc/Ctrl+J, édition directe et moteur de snippets Obsidian
 export const prepareHtmlPreview = (
   rawCode: string,
@@ -176,7 +181,7 @@ export const prepareHtmlPreview = (
           svg: { fontCache: 'global' }
         };
       </script>
-      <script data-injected-preview-helpers="true" src="${new URL(mathJaxUrl, document.baseURI).href}"></script>
+      <script data-injected-preview-helpers="true">${MATHJAX_INLINE}</script>
     `
     : ''
 
@@ -2670,12 +2675,14 @@ export const prepareHtmlPreview = (
     htmlWithBodyEditable = `<body contenteditable="${isEditable ? 'true' : 'false'}" spellcheck="false">${htmlWithBodyEditable}</body>`
   }
 
+  let withBundle = enhancementBundle + htmlWithBodyEditable
   if (htmlWithBodyEditable.includes('</head>')) {
-    return htmlWithBodyEditable.replace('</head>', () => enhancementBundle + '</head>')
+    withBundle = htmlWithBodyEditable.replace('</head>', () => enhancementBundle + '</head>')
   } else if (htmlWithBodyEditable.includes('<head>')) {
-    return htmlWithBodyEditable.replace('<head>', () => '<head>' + enhancementBundle)
+    withBundle = htmlWithBodyEditable.replace('<head>', () => '<head>' + enhancementBundle)
   }
-  return enhancementBundle + htmlWithBodyEditable
+  // Stockage en mémoire posé avant tout script de la note (aperçu isolé : le vrai lève une erreur)
+  return insertAtDocumentStart(withBundle, STORAGE_SHIM)
 }
 
 export default function CodeWorkspace({
@@ -3633,7 +3640,8 @@ export default function CodeWorkspace({
               title="Live Sandbox Preview"
               srcDoc={memoizedSrcDoc}
               onLoad={handleIframeLoad}
-              sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
+              // Sans allow-same-origin : le JS de la note n'atteint ni l'app ni les fichiers (chantier 3b-2)
+              sandbox="allow-scripts allow-modals allow-forms"
               style={{
                 width: '100%',
                 height: '100%',

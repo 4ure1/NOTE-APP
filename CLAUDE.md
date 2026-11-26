@@ -90,7 +90,7 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
 5. Hors ligne : aucune ressource d'interface chargée depuis un CDN ou le réseau (scripts, CSS, polices, workers,
    cMaps, MathJax). Embarquer localement via npm ou Vite. Ne pas élargir la CSP de `src/renderer/index.html`.
    Exceptions voulues : webviews IA, YouTube, recherche web, Ollama. Polices (`@fontsource`), MathJax
-   (`mathjax/es5/tex-svg.js?url`) et cMaps pdf.js (`utils/pdfCMaps.ts`) sont embarqués.
+   (`mathjax/es5/tex-svg.js` : `?url` pour l'export, `?raw` dans l'aperçu) et cMaps pdf.js (`utils/pdfCMaps.ts`) sont embarqués.
 6. Ne jamais modifier le contenu d'une note sans action explicite de l'utilisateur : pas de reformatage ni de
    normalisation automatique sur ouverture, focus ou blur.
 7. Ne pas affaiblir la sécurité Electron : pas de `nodeIntegration`, pas de nouvel accès générique à IPC
@@ -99,7 +99,7 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
    L'utilisateur s'en charge.
 
 ## Chantiers en attente
-### 3b (isoler le JavaScript des notes ; 3b-1, 3b-3, 3b-4, 3b-2a et 3b-2b : faits)
+### 3b (isoler le JavaScript des notes ; 3b-1, 3b-3, 3b-4, 3b-2a, 3b-2b et 3b-2c : faits)
 - 3b-2a (fait) : messages app ↔ aperçu en liste fermée, relus champ par champ (`src/shared/previewProtocol.ts` :
   `readPreviewMessage`, `readAppMessage` autonome injectée dans l'iframe). Côté app, toujours
   `receivePreviewMessage` (`utils/previewMessages.ts`) : seulement une iframe marquée `data-nf-preview`
@@ -107,14 +107,16 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   `window.parent`. Un nouveau message doit être ajouté au protocole et à ses tests.
 - 3b-2b (fait) : l'app ne lit plus rien dans le document d'un aperçu (ni `contentDocument`, ni `scrollY`) : la
   position du plein écran HTML est celle que l'aperçu rapporte (`HTML_SCROLL_UPDATE`, ou celle d'Échap).
-- Reste : 3b-2c (retrait de `allow-same-origin`, MathJax intégré au document car un `file://`
-  est refusé à une origine opaque, `localStorage` en mémoire, suppression du protocole `note-pdf` que le JS
-  d'une note lit même isolé), 3b-2d (geste réel par `navigator.userActivation` côté app, jeton, refus
+- 3b-2c (fait) : iframes d'aperçu `sandbox="allow-scripts allow-modals allow-forms"` (origine opaque) : le JS
+  d'une note n'atteint plus `window.parent` ni `file://`. MathJax est écrit dans le document (`?raw`, un script
+  `file://` y est refusé ; ~2 Mo par rendu d'une note à formules). `localStorage` / `sessionStorage` en mémoire,
+  vidés à chaque rendu (`src/shared/previewStorage.ts`, posé avant les scripts de la note). Protocole `note-pdf`
+  supprimé (le JS d'une note y lisait tout le coffre, même isolé) : les PDF passent par `readBinaryFile`.
+  Images `file:///` absolues dans une note : plus affichées dans l'aperçu.
+- Reste : 3b-2d (geste réel par `navigator.userActivation` côté app, jeton, refus
   journalisés côté main, note piégée étendue).
-- Essai Electron (`file://`, CSP de l'app) : avec `allow-same-origin`, le JS d'une note lit `window.parent.api`
-  et des fichiers du PC (`fetch('file:///C:/Windows/win.ini')`). Le JS d'une note tourne dans l'iframe
-  d'aperçu : il peut envoyer tous les messages du protocole (formes valides) et appeler `closeReady` /
-  `setUnsavedChanges` via `window.parent.api` jusqu'à 3b-2c.
+- Le JS d'une note tourne dans l'iframe d'aperçu : il peut encore envoyer tous les messages du protocole
+  (formes valides), modifier sa propre note et envoyer son contenu en `https` (CSP de l'app).
 
 ### Dette
 - Les clés `localStorage` indexées par chemin (`pdf_page_<chemin>`, `html_scroll_<chemin>`) ne suivent pas
@@ -161,8 +163,8 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   `cleanPreviewDocument` (`src/shared/previewClean.ts`) le retire.
 - Première vraie modification dans l'aperçu : toute la note est re-sérialisée par le navigateur (sens
   conservé, forme non : `&eacute;` devient `é`, `<br/>` devient `<br>`…).
-- L'aperçu iframe utilise `sandbox="allow-scripts allow-same-origin"` : le JS d'une note atteint `window.parent.api`
-  (corrigé en 3b-2).
+- L'aperçu est d'origine opaque (3b-2c) : jamais d'accès direct à son document depuis l'app, ni de
+  ressource `file://` chargée par lui ; tout passe par les messages du protocole.
 - Gardes posées sur tous les webContents dans `app.on('web-contents-created')` (`src/main/index.ts`, règles
   pures dans `src/main/navigationGuard.ts`) : nouvelles fenêtres refusées par défaut, la fenêtre de l'app ne
   navigue que vers elle-même et ses iframes que vers `about:srcdoc` / `about:blank`, `<webview>` forcée sans
