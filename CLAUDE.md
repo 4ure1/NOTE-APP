@@ -158,6 +158,10 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   fait un instantané forcé de l'état courant (`ensureSnapshot`, sans le délai de 90 s de `saveSnapshot`) et
   abandonne la restauration s'il échoue. L'historique est indexé par chemin : renommer une note lui fait
   perdre l'accès à ses anciennes versions (dette).
+- Formules dans l'aperçu : MathJax remplace `$x^2$` par un dessin (`mjx-container`). L'aperçu pose sur chaque dessin son
+  texte d'origine (`data-nf-tex`, délimiteurs compris, hook `startup.pageReady`) et `cleanPreviewDocument` le remet à
+  l'enregistrement, avec le retrait de `MJX-SVG-styles` et du cache `MJX-SVG-global-cache`. Avant cette correction,
+  une modification dans l'aperçu d'une note à formules y enregistrait le dessin (notes touchées : chercher `mjx-container`).
 - L'aperçu n'envoie `PREVIEW_DOC_MUTATED` que sur une vraie saisie ; rien au blur ni à l'ouverture. Ce
   qu'il ajoute au DOM doit être marqué `data-injected-preview-helpers` ou `data-nf-pending` pour que
   `cleanPreviewDocument` (`src/shared/previewClean.ts`) le retire.

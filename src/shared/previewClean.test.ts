@@ -250,4 +250,34 @@ describe('cleanPreviewDocument : couleur reprise par Entrée', () => {
       '<html><head></head><body><p><span class="o">bc</span></p></body></html>'
     )
   })
+
+  it('formule dessinée par MathJax : son texte d’origine revient, jamais le dessin', () => {
+    const doc = parse(
+      '<html><head><style id="MJX-SVG-styles">mjx-container { display: inline }</style></head><body>' +
+        '<p>Soit <mjx-container class="MathJax" jax="SVG" data-nf-tex="$a &lt; b$" contenteditable="false">' +
+        '<svg><path d="M0 0"></path></svg><mjx-assistive-mml>a&lt;b</mjx-assistive-mml></mjx-container> ici</p>' +
+        '<p><mjx-container display="true" data-nf-tex="$$\\int_0^1 f$$"><svg></svg></mjx-container></p>' +
+        '<svg style="display: none;" id="MJX-SVG-global-cache"><defs></defs></svg>' +
+        '</body></html>'
+    )
+    expect(cleanPreviewDocument(doc, { ...FULL, hadDoctype: false })).toBe(
+      '<html><head></head><body><p>Soit $a &lt; b$ ici</p>\n<p>$$\\int_0^1 f$$</p></body></html>'
+    )
+  })
+
+  it('cache de MathJax dans un <svg> à part : le conteneur part avec lui', () => {
+    const doc = parse(
+      '<html><head></head><body><p>x</p><svg style="display:none"><defs id="MJX-SVG-global-cache"></defs></svg></body></html>'
+    )
+    expect(cleanPreviewDocument(doc, { ...FULL, hadDoctype: false })).toBe(
+      '<html><head></head><body><p>x</p></body></html>'
+    )
+  })
+
+  it('un <mjx-container> sans texte d’origine (collé, écrit à la main) est gardé', () => {
+    const doc = parse('<html><head></head><body><mjx-container>m</mjx-container></body></html>')
+    expect(cleanPreviewDocument(doc, { ...FULL, hadDoctype: false })).toBe(
+      '<html><head></head><body><mjx-container>m</mjx-container></body></html>'
+    )
+  })
 })

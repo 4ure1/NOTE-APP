@@ -178,7 +178,21 @@ export const prepareHtmlPreview = (
             inlineMath: [['$', '$'], ['\\\\(', '\\\\)']],
             displayMath: [['$$', '$$'], ['\\\\[', '\\\\]']]
           },
-          svg: { fontCache: 'global' }
+          svg: { fontCache: 'global' },
+          startup: {
+            // Chaque formule dessinée garde son texte d'origine (délimiteurs compris) : cleanPreviewDocument
+            // le remet à sa place à l'enregistrement, jamais le dessin
+            pageReady: function() {
+              return MathJax.startup.defaultPageReady().then(function() {
+                Array.from(MathJax.startup.document.math).forEach(function(item) {
+                  var box = item.typesetRoot;
+                  if (!box || !box.setAttribute || !item.start || !item.end) return;
+                  box.setAttribute('data-nf-tex', (item.start.delim || '') + item.math + (item.end.delim || ''));
+                  box.setAttribute('contenteditable', 'false');
+                });
+              });
+            }
+          }
         };
       </script>
       <script data-injected-preview-helpers="true">${MATHJAX_INLINE}</script>

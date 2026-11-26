@@ -55,12 +55,26 @@ export function cleanPreviewDocument(doc: Document, options: PreviewCleanOptions
   )
   for (let i = 0; i < helpers.length; i++) helpers[i].remove()
 
+  // Formules dessinées par MathJax : leur texte d'origine (data-nf-tex, posé par l'aperçu) revient à leur
+  // place. Sans lui, le dessin serait enregistré dans la note à la place de « $x^2$ ».
+  const maths = clone.querySelectorAll('mjx-container[data-nf-tex]')
+  for (let i = 0; i < maths.length; i++) {
+    const box = maths[i]
+    box.replaceWith(box.ownerDocument.createTextNode(box.getAttribute('data-nf-tex') || ''))
+  }
+  const fontCache = clone.querySelector('#MJX-SVG-global-cache')
+  if (fontCache) {
+    const holder = fontCache.closest('svg')
+    ;(holder && holder !== fontCache && holder.children.length === 1 ? holder : fontCache).remove()
+  }
+
   // Feuilles de style que MathJax ajoute à l'exécution (rendu CHTML, menu contextuel) : jamais enregistrées
   const styles = clone.querySelectorAll('style')
   for (let i = 0; i < styles.length; i++) {
     const style = styles[i]
     if (
       style.id === 'MJX-CHTML-styles' ||
+      style.id === 'MJX-SVG-styles' ||
       (style.textContent || '').trim().indexOf('.CtxtMenu_') === 0
     ) {
       style.remove()
