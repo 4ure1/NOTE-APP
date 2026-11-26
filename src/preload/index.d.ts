@@ -61,6 +61,10 @@ interface CustomAPI {
   createNoteWithContent: (fileName: string, content: string) => Promise<string>
   openInBrowser: (relativePath: string) => Promise<boolean>
   openExternalUrl: (url: string) => Promise<boolean>
+  logPreviewRefusal: (
+    type: string,
+    reason: string
+  ) => Promise<{ success: true; logged: boolean } | { success: false; error: string }>
   // Premier lancement : dossier de notes (relance l'app s'il change) et visite guidée
   windowControl: (
     action: 'minimize' | 'toggle-maximize' | 'close' | 'state'

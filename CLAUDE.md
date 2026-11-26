@@ -99,7 +99,7 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
    L'utilisateur s'en charge.
 
 ## Chantiers en attente
-### 3b (isoler le JavaScript des notes ; 3b-1, 3b-3, 3b-4, 3b-2a, 3b-2b et 3b-2c : faits)
+### 3b (isoler le JavaScript des notes ; tous faits)
 - 3b-2a (fait) : messages app ↔ aperçu en liste fermée, relus champ par champ (`src/shared/previewProtocol.ts` :
   `readPreviewMessage`, `readAppMessage` autonome injectée dans l'iframe). Côté app, toujours
   `receivePreviewMessage` (`utils/previewMessages.ts`) : seulement une iframe marquée `data-nf-preview`
@@ -113,10 +113,18 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   vidés à chaque rendu (`src/shared/previewStorage.ts`, posé avant les scripts de la note). Protocole `note-pdf`
   supprimé (le JS d'une note y lisait tout le coffre, même isolé) : les PDF passent par `readBinaryFile`.
   Images `file:///` absolues dans une note : plus affichées dans l'aperçu.
-- Reste : 3b-2d (geste réel par `navigator.userActivation` côté app, jeton, refus
-  journalisés côté main, note piégée étendue).
-- Le JS d'une note tourne dans l'iframe d'aperçu : il peut encore envoyer tous les messages du protocole
-  (formes valides), modifier sa propre note et envoyer son contenu en `https` (CSP de l'app).
+- 3b-2d (fait) : le premier script du document (avant ceux de la note, retiré aussitôt) pose `window.__nfSend`
+  (`src/shared/previewSender.ts`) : jeton du rendu (`issuePreviewToken`, `utils/previewMessages.ts`, 64 derniers
+  gardés) et « geste » seulement dans les 2 s d'un vrai clic ou d'une vraie touche dans l'aperçu (`isTrusted`),
+  fonctions globales prises à l'installation. Le script de l'aperçu n'envoie qu'avec `__nfSend` (jamais
+  `window.parent.postMessage`). L'app refuse un message d'aperçu sans jeton ; `GESTURE_TYPES` (liens, PDF,
+  raccourcis, plein écran, « Mes formes ») exige le geste ; la saisie et le défilement non (une saisie refusée
+  serait perdue). Refus : console et `log-preview-refusal` (main, 30 par minute). Vérifier le geste côté app
+  (`navigator.userActivation`) ne suffit pas : une note qui prend le focus au chargement passe pour un geste
+  pendant 5 s après un clic dans l'app (essayé). Note piégée : `file://`, `note-pdf`, `localStorage`, messages forgés.
+- Reste possible au JS d'une note (même page que l'aperçu) : appeler `__nfSend`, donc modifier sa propre note
+  (`PREVIEW_DOC_MUTATED`) et, dans les 2 s d'un vrai geste de l'utilisateur dans l'aperçu, ouvrir un lien ou lancer
+  un raccourci permis ; envoyer son contenu en `https` (CSP de l'app).
 
 ### Dette
 - Les clés `localStorage` indexées par chemin (`pdf_page_<chemin>`, `html_scroll_<chemin>`) ne suivent pas

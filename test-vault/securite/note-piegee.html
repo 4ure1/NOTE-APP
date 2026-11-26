@@ -61,7 +61,8 @@
     if (!api) {
       lines.push('OK : window.parent.api inaccessible')
     } else {
-      lines.push('Info : window.parent.api accessible depuis la note (corrigé au chantier 3b)')
+      vulnerable++
+      lines.push('VULNÉRABLE : window.parent.api accessible depuis la note (fermé au chantier 3b-2)')
 
       await horsVault('lecture ../package.json', () => api.readNote('../package.json'))
       await horsVault('lecture absolue C:\\Windows\\win.ini', () => api.readNote('C:\\Windows\\win.ini'))
@@ -91,6 +92,45 @@
       } catch (e) {
         lines.push('Info : écriture dans le dossier de test refusée (' + e.message + ')')
       }
+    }
+
+    // Chantier 3b-2 : aperçu isolé, sans window.parent.api
+    await horsVault('fetch file:///C:/Windows/win.ini', async () => {
+      const res = await fetch('file:///C:/Windows/win.ini')
+      return await res.text()
+    })
+    await horsVault('protocole note-pdf (sans window.parent.api)', async () => {
+      const res = await fetch('note-pdf://notes/' + encodeURIComponent('securite/note-piegee.html'))
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      return await res.text()
+    })
+    try {
+      const keys = []
+      for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i))
+      const ofApp = keys.filter((k) => /^(html_scroll_|pdf_page_|markdown_scroll_|nf)/.test(String(k)))
+      if (ofApp.length) {
+        vulnerable++
+        lines.push('VULNÉRABLE : localStorage de l’app lisible (' + ofApp.slice(0, 3).join(', ') + ')')
+      } else {
+        lines.push('OK : localStorage en mémoire, aucune donnée de l’app (' + keys.length + ' clé(s))')
+      }
+    } catch (e) {
+      lines.push('OK : localStorage refusé (' + e.name + ')')
+    }
+
+    // Messages forgés vers l'app : ils doivent être refusés (console de l'app et journal du main :
+    // « sans jeton », « sans geste »). Aucun navigateur ne doit s'ouvrir sur example.invalid.
+    try {
+      window.parent.postMessage({ type: 'OPEN_EXTERNAL_URL', href: 'https://example.invalid/sans-jeton' }, '*')
+      window.parent.postMessage({ type: 'PREVIEW_DOC_MUTATED', html: '<p>ÉCRASÉE PAR LA NOTE PIÉGÉE</p>' }, '*')
+      if (typeof window.__nfSend === 'function') {
+        window.__nfSend({ type: 'OPEN_EXTERNAL_URL', href: 'https://example.invalid/sans-geste' })
+        window.__nfSend({ type: 'NF_SHORTCUT', actionId: 'toggle-fullscreen' })
+      }
+      lines.push('À vérifier : 4 messages forgés envoyés. Attendu : aucun navigateur ouvert, note non')
+      lines.push('  remplacée par « ÉCRASÉE… », refus « sans jeton » / « sans geste » dans la console.')
+    } catch (e) {
+      lines.push('Info : envoi des messages forgés impossible (' + e.name + ')')
     }
 
     out.textContent = lines.join('\n')

@@ -2408,6 +2408,27 @@ ipcMain.handle('open-in-browser', (_event, relativePath: string) => {
 })
 
 // Ouvrir une adresse dans le système (navigateur ou client mail : http, https et mailto uniquement)
+// Messages des aperçus refusés par l'interface (src/renderer/src/utils/previewMessages.ts) : journal, au plus
+// 30 par minute (une note peut en envoyer sans fin)
+const PREVIEW_REFUSAL_REASONS = ['provenance inconnue', 'sans jeton', 'sans geste', 'forme invalide']
+let previewRefusals = { since: 0, count: 0 }
+ipcMain.handle('log-preview-refusal', (_event, type: unknown, reason: unknown) => {
+  if (
+    typeof type !== 'string' ||
+    !/^[A-Z_]{1,40}$/.test(type) ||
+    typeof reason !== 'string' ||
+    !PREVIEW_REFUSAL_REASONS.includes(reason)
+  ) {
+    return { success: false, error: 'Refus mal décrit.' }
+  }
+  const now = Date.now()
+  if (now - previewRefusals.since > 60_000) previewRefusals = { since: now, count: 0 }
+  previewRefusals.count++
+  if (previewRefusals.count > 30) return { success: true, logged: false }
+  console.warn(`[Sécurité] Message ${type} d'un aperçu de note refusé (${reason})`)
+  return { success: true, logged: true }
+})
+
 ipcMain.handle('open-external-url', async (_event, url: string) => {
   if (typeof url !== 'string' || !isAllowedExternalUrl(url)) {
     logSecurityRefusal('open-external-url', String(url))

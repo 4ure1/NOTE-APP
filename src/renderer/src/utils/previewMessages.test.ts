@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { frameShowsFile, PREVIEW_FRAME_ATTR, receivePreviewMessage } from './previewMessages'
+import {
+  frameShowsFile,
+  issuePreviewToken,
+  isPreviewToken,
+  PREVIEW_FRAME_ATTR,
+  receivePreviewMessage
+} from './previewMessages'
 
 function frame(file: string | null): HTMLIFrameElement {
   const el = document.createElement('iframe')
@@ -13,6 +19,14 @@ function frame(file: string | null): HTMLIFrameElement {
 const event = (data: unknown, source: unknown): MessageEvent =>
   ({ data, source }) as unknown as MessageEvent
 
+// Message tel que l'émetteur de l'aperçu l'envoie (src/shared/previewSender.ts)
+const TOKEN = issuePreviewToken()
+const sent = (data: Record<string, unknown>, gesture = false): Record<string, unknown> => ({
+  ...data,
+  __nfToken: TOKEN,
+  __nfGesture: gesture
+})
+
 describe('réception des messages des aperçus', () => {
   afterEach(() => {
     document.body.innerHTML = ''
@@ -21,7 +35,9 @@ describe('réception des messages des aperçus', () => {
 
   it('accepte une iframe d’aperçu, avec un message relu', () => {
     const f = frame('a.html')
-    const got = receivePreviewMessage(event({ type: 'NF_BUSY', busy: true, x: 1 }, f.contentWindow))
+    const got = receivePreviewMessage(
+      event(sent({ type: 'NF_BUSY', busy: true, x: 1 }), f.contentWindow)
+    )
     expect(got?.frame).toBe(f)
     expect(got?.message).toEqual({ type: 'NF_BUSY', busy: true })
   })
@@ -31,10 +47,12 @@ describe('réception des messages des aperçus', () => {
     const other = frame(null)
     const f = frame('a.html')
     expect(
-      receivePreviewMessage(event({ type: 'NF_BUSY', busy: true }, other.contentWindow))
+      receivePreviewMessage(event(sent({ type: 'NF_BUSY', busy: true }), other.contentWindow))
     ).toBeNull()
     expect(receivePreviewMessage(event({ type: 'NF_BUSY', busy: true }, {}))).toBeNull()
-    expect(receivePreviewMessage(event({ type: 'NF_BUSY', busy: 1 }, f.contentWindow))).toBeNull()
+    expect(
+      receivePreviewMessage(event(sent({ type: 'NF_BUSY', busy: 1 }), f.contentWindow))
+    ).toBeNull()
     expect(warn).toHaveBeenCalledTimes(3)
   })
 
@@ -63,6 +81,51 @@ describe('réception des messages des aperçus', () => {
       message: { type: 'HTML_EXIT_FULLSCREEN' },
       frame: null
     })
+  })
+
+  it('sans jeton émis par l’app (postMessage écrit par la note) : refusé', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const f = frame('a.html')
+    expect(
+      receivePreviewMessage(event({ type: 'NF_BUSY', busy: true }, f.contentWindow))
+    ).toBeNull()
+    expect(
+      receivePreviewMessage(
+        event({ type: 'NF_BUSY', busy: true, __nfToken: 'devine' }, f.contentWindow)
+      )
+    ).toBeNull()
+    expect(warn).toHaveBeenCalledWith('[Aperçu] message refusé', 'NF_BUSY', 'sans jeton')
+  })
+
+  it('ce qui agit hors de l’aperçu exige un vrai geste', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const f = frame('a.html')
+    const link = { type: 'OPEN_EXTERNAL_URL', href: 'https://a.fr' }
+    expect(receivePreviewMessage(event(sent(link), f.contentWindow))).toBeNull()
+    expect(receivePreviewMessage(event(sent(link, true), f.contentWindow))?.message).toEqual(link)
+    for (const data of [
+      { type: 'OPEN_PDF_PAGE', href: 'a.pdf' },
+      { type: 'NF_SHORTCUT', actionId: 'toggle-outline' },
+      { type: 'HTML_TOGGLE_FULLSCREEN' },
+      { type: 'NF_SAVE_SHAPE', shape: {} }
+    ]) {
+      expect(receivePreviewMessage(event(sent(data), f.contentWindow))).toBeNull()
+    }
+    // Saisie et défilement : sans geste exigé (une saisie refusée serait perdue)
+    expect(
+      receivePreviewMessage(
+        event(sent({ type: 'PREVIEW_DOC_MUTATED', html: 'x' }), f.contentWindow)
+      )
+    ).not.toBeNull()
+  })
+
+  it('jetons : seulement les derniers émis', () => {
+    const first = issuePreviewToken()
+    for (let i = 0; i < 70; i++) issuePreviewToken()
+    expect(isPreviewToken(first)).toBe(false)
+    expect(isPreviewToken(issuePreviewToken())).toBe(true)
+    expect(isPreviewToken('')).toBe(false)
+    expect(isPreviewToken(undefined)).toBe(false)
   })
 
   it('note affichée par une iframe', () => {

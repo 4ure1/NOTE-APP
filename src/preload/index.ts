@@ -28,6 +28,9 @@ const api = {
     ipcRenderer.invoke('create-note-with-content', fileName, content),
   openInBrowser: (relativePath: string) => ipcRenderer.invoke('open-in-browser', relativePath),
   openExternalUrl: (url: string) => ipcRenderer.invoke('open-external-url', url),
+  // Message d'un aperçu de note refusé (journal du main, débit limité)
+  logPreviewRefusal: (type: string, reason: string) =>
+    ipcRenderer.invoke('log-preview-refusal', type, reason),
   // Premier lancement : dossier de notes et visite guidée
   getAppSetup: () => ipcRenderer.invoke('get-app-setup'),
   windowControl: (action: 'minimize' | 'toggle-maximize' | 'close' | 'state') =>

@@ -51,9 +51,15 @@ import { enterJumpsToNextListField } from '../utils/listFieldEnter'
 import { notesThemeHref, resolveNotesThemeVariable } from '../utils/notesTheme'
 import { previewMatchesNote } from '../utils/noteSaveGuard'
 import { notifyApiError } from '../utils/apiError'
-import { frameShowsFile, PREVIEW_FRAME_ATTR, receivePreviewMessage } from '../utils/previewMessages'
+import {
+  frameShowsFile,
+  issuePreviewToken,
+  PREVIEW_FRAME_ATTR,
+  receivePreviewMessage
+} from '../utils/previewMessages'
 import { readAppMessage } from '../utils/previewProtocol'
 import { insertAtDocumentStart, installMemoryStorage } from '../utils/previewStorage'
+import { installPreviewSender } from '../utils/previewSender'
 
 loader.config({ monaco })
 
@@ -154,7 +160,13 @@ export const PREVIEW_LOADING_SRCDOC =
 
 // Aperçu isolé (origine opaque) : un script file:// y est refusé, MathJax est donc écrit dans le document
 const MATHJAX_INLINE = mathJaxSource.replace(/<\/script/gi, '<\\/script')
-const STORAGE_SHIM = `<script data-injected-preview-helpers="true">(${installMemoryStorage.toString()})(window);</script>`
+// Premier script du document, avant ceux de la note : stockage en mémoire et émetteur des messages vers l'app
+// (jeton du rendu, geste réel ; src/shared/previewSender.ts). Il se retire aussitôt : le jeton ne reste
+// que dans sa fermeture.
+const previewShim = (token: string): string =>
+  `<script data-injected-preview-helpers="true">(${installMemoryStorage.toString()})(window);` +
+  `(${installPreviewSender.toString()})(window, ${JSON.stringify(token)}, 2000);` +
+  `document.currentScript && document.currentScript.remove();</script>`
 
 // Helper exportable pour préparer le document HTML avec MathJax conditionnel, écouteur Esc/Ctrl+J, édition directe et moteur de snippets Obsidian
 export const prepareHtmlPreview = (
@@ -584,10 +596,10 @@ export const prepareHtmlPreview = (
           clearTimeout(emitTimer);
           emitTimer = setTimeout(function() {
             var html = getCleanHtml();
-            window.parent.postMessage({
+            __nfSend({
               type: 'PREVIEW_DOC_MUTATED',
               html: html
-            }, '*');
+            });
           }, 180);
         }
 
@@ -629,7 +641,7 @@ export const prepareHtmlPreview = (
         function setPreviewBusy(key, on) {
           if (previewBusy[key] === on) return;
           previewBusy[key] = on;
-          window.parent.postMessage({ type: 'NF_BUSY', busy: previewBusy.ink || previewBusy.icons }, '*');
+          __nfSend({ type: 'NF_BUSY', busy: previewBusy.ink || previewBusy.icons });
         }
         var iconPicker = createIconPicker(document, {
           icons: noteIcons, sizes: noteIconOptions.sizes, colors: noteIconOptions.colors,
@@ -653,7 +665,7 @@ export const prepareHtmlPreview = (
           undo: undoNow,
           addShape: function(canvas, spec) { canvasEditor.addShape(canvas, spec); },
           grow: function(canvas) { canvasEditor.grow(canvas); },
-          onSaveShape: function(shape) { window.parent.postMessage({ type: 'NF_SAVE_SHAPE', shape: shape }, '*'); },
+          onSaveShape: function(shape) { __nfSend({ type: 'NF_SAVE_SHAPE', shape: shape }); },
           hasCards: function() { return canvasEditor.selected().length > 0; },
           deleteCards: function() { canvasEditor.removeSelected(); },
           inChosenCard: function(target) { return canvasEditor.selected().some(function(c) { return c.contains(target); }); },
@@ -675,7 +687,7 @@ export const prepareHtmlPreview = (
             move: function(dx, dy) { inkTool.moveBy(dx, dy); }
           },
           onMarquee: function(canvas, area, additive) { inkTool.selectIn(canvas, area, additive); },
-          onSaveShape: function(shape) { window.parent.postMessage({ type: 'NF_SAVE_SHAPE', shape: shape }, '*'); },
+          onSaveShape: function(shape) { __nfSend({ type: 'NF_SAVE_SHAPE', shape: shape }); },
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
@@ -704,7 +716,7 @@ export const prepareHtmlPreview = (
         });
 
         var codeColors = createCodeColors(document, {
-          send: function(blocks) { window.parent.postMessage({ type: 'NF_CODE_HIGHLIGHT', blocks: blocks }, '*'); },
+          send: function(blocks) { __nfSend({ type: 'NF_CODE_HIGHLIGHT', blocks: blocks }); },
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; },
@@ -2243,10 +2255,10 @@ export const prepareHtmlPreview = (
             if (parsePdfHref(href)) {
               e.preventDefault();
               e.stopPropagation();
-              window.parent.postMessage({
+              __nfSend({
                 type: 'OPEN_PDF_PAGE',
                 href: href
-              }, '*');
+              });
               return;
             }
             // Lien web : ouvert dans le navigateur du système plutôt que dans l'aperçu
@@ -2254,10 +2266,10 @@ export const prepareHtmlPreview = (
             if (/^https?:/i.test(href.trim())) {
               e.preventDefault();
               e.stopPropagation();
-              window.parent.postMessage({
+              __nfSend({
                 type: 'OPEN_EXTERNAL_URL',
                 href: href.trim()
-              }, '*');
+              });
               return;
             }
           }
@@ -2318,11 +2330,11 @@ export const prepareHtmlPreview = (
             e.preventDefault();
             e.stopPropagation();
             var info = getScrollInfo();
-            window.parent.postMessage({
+            __nfSend({
               type: 'HTML_EXIT_FULLSCREEN',
               scrollY: info.scrollY,
               ratio: info.ratio
-            }, '*');
+            });
           }
           // Raccourcis de l'app (registre src/shared/shortcuts.ts, reçu par SET_SHORTCUTS) : renvoyés à la fenêtre
           var nfCombo = matchNfShortcut(e);
@@ -2331,13 +2343,13 @@ export const prepareHtmlPreview = (
             e.stopPropagation();
             if (nfCombo.actionId === 'toggle-fullscreen') {
               var info = getScrollInfo();
-              window.parent.postMessage({
+              __nfSend({
                 type: 'HTML_TOGGLE_FULLSCREEN',
                 scrollY: info.scrollY,
                 ratio: info.ratio
-              }, '*');
+              });
             } else {
-              window.parent.postMessage({ type: 'NF_SHORTCUT', actionId: nfCombo.actionId }, '*');
+              __nfSend({ type: 'NF_SHORTCUT', actionId: nfCombo.actionId });
             }
           }
         }
@@ -2356,10 +2368,10 @@ export const prepareHtmlPreview = (
               if (d === 0) d = e.deltaY < 0 ? 1 : -1;
               zoomChange = Math.max(Math.min(d, 6), -6);
             }
-            window.parent.postMessage({
+            __nfSend({
               type: 'REQUEST_ZOOM_CHANGE',
               zoomChange: zoomChange
-            }, '*');
+            });
           }
         }, { passive: false });
 
@@ -2443,11 +2455,11 @@ export const prepareHtmlPreview = (
         function reportScroll() {
           if (restore) return;
           var info = getScrollInfo();
-          window.parent.postMessage({
+          __nfSend({
             type: 'HTML_SCROLL_UPDATE',
             scrollY: info.scrollY,
             ratio: info.ratio
-          }, '*');
+          });
         }
 
         // Écouter les ordres explicites de synchronisation de scroll et de zoom
@@ -2610,11 +2622,11 @@ export const prepareHtmlPreview = (
             }
           }
           if (topHeadingId || topHeadingLine) {
-            window.parent.postMessage({
+            __nfSend({
               type: 'OUTLINE_ACTIVE_HEADING',
               id: topHeadingId,
               line: topHeadingLine
-            }, '*');
+            });
           }
 
           if (isCodeScrolling) return;
@@ -2637,7 +2649,7 @@ export const prepareHtmlPreview = (
             var isAtBottom = maxScroll > 0 && (maxScroll - scrollY) < 15;
 
             if (isAtTop) {
-              window.parent.postMessage({ type: 'SYNC_SCROLL_FROM_PREVIEW', line: 1, isAtTop: true }, '*');
+              __nfSend({ type: 'SYNC_SCROLL_FROM_PREVIEW', line: 1, isAtTop: true });
               return;
             }
 
@@ -2647,7 +2659,7 @@ export const prepareHtmlPreview = (
             if (targetY <= lineMap[0].top) {
               var r = targetY / Math.max(1, lineMap[0].top);
               var line = Math.max(1, Math.round(r * lineMap[0].line));
-              window.parent.postMessage({ type: 'SYNC_SCROLL_FROM_PREVIEW', line: line }, '*');
+              __nfSend({ type: 'SYNC_SCROLL_FROM_PREVIEW', line: line });
               return;
             }
 
@@ -2665,9 +2677,9 @@ export const prepareHtmlPreview = (
             if (i >= 0 && i < lineMap.length - 1) {
               var segRatio = (targetY - lineMap[i].top) / Math.max(1, lineMap[i + 1].top - lineMap[i].top);
               var line = Math.round(lineMap[i].line + segRatio * (lineMap[i + 1].line - lineMap[i].line));
-              window.parent.postMessage({ type: 'SYNC_SCROLL_FROM_PREVIEW', line: line, isAtBottom: isAtBottom }, '*');
+              __nfSend({ type: 'SYNC_SCROLL_FROM_PREVIEW', line: line, isAtBottom: isAtBottom });
             } else if (i >= 0) {
-              window.parent.postMessage({ type: 'SYNC_SCROLL_FROM_PREVIEW', line: lineMap[i].line, isAtBottom: isAtBottom }, '*');
+              __nfSend({ type: 'SYNC_SCROLL_FROM_PREVIEW', line: lineMap[i].line, isAtBottom: isAtBottom });
             }
           });
         }, { passive: true });
@@ -2696,7 +2708,7 @@ export const prepareHtmlPreview = (
     withBundle = htmlWithBodyEditable.replace('<head>', () => '<head>' + enhancementBundle)
   }
   // Stockage en mémoire posé avant tout script de la note (aperçu isolé : le vrai lève une erreur)
-  return insertAtDocumentStart(withBundle, STORAGE_SHIM)
+  return insertAtDocumentStart(withBundle, previewShim(issuePreviewToken()))
 }
 
 export default function CodeWorkspace({
