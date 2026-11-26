@@ -1,5 +1,6 @@
 import { codeTokens, type CodeToken } from './codeHighlighter'
 import { codeLanguageOfLabel } from './codeLanguages'
+import { receivePreviewMessage } from './previewMessages'
 
 /**
  * Coloration du code dans l'aperçu : l'iframe envoie le texte de ses blocs (NF_CODE_HIGHLIGHT), l'app
@@ -54,13 +55,12 @@ export function answerCodeRequest(data: unknown): CodeBlockReply[] | null {
 /** Répond aux aperçus de la fenêtre (aperçu principal et panneau côte à côte). */
 export function installCodeTokensResponder(win: Window): void {
   win.addEventListener('message', (event) => {
-    if (event.data?.type !== 'NF_CODE_HIGHLIGHT') return
-    // Seulement une iframe de l'app
-    const frame = Array.from(win.document.querySelectorAll('iframe')).find(
-      (f) => f.contentWindow === event.source
-    )
+    // Seulement une iframe d'aperçu de l'app
+    const received = receivePreviewMessage(event, { win })
+    if (received?.message.type !== 'NF_CODE_HIGHLIGHT') return
+    const frame = received.frame
     if (!frame || !frame.contentWindow) return
-    const blocks = answerCodeRequest(event.data)
+    const blocks = answerCodeRequest(received.message)
     if (blocks) frame.contentWindow.postMessage({ type: 'NF_CODE_TOKENS', blocks }, '*')
   })
 }

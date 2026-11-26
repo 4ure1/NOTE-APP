@@ -7,12 +7,16 @@ import { previewThemeMessage } from './appTheme'
  * Copie d'une note HTML prête à être exportée (HTML ou PDF) : couleurs du code écrites, formules dessinées, et
  * largeur des canvas inscrite pour qu'ils tiennent sur l'écran ou la page. La note elle-même n'est pas modifiée.
  */
-export async function exportCopyOf(html: string): Promise<string> {
+export async function exportCopyOf(
+  html: string,
+  options: { math?: boolean } = {}
+): Promise<string> {
   const colored = highlightAllCodeBlocksInHtml(html, { fill: true }).newHtml
   const marked = markCanvasWidths(colored, (text) =>
     new DOMParser().parseFromString(text, 'text/html')
   )
-  return renderMathInHtml(marked)
+  // L'aperçu Markdown ne dessine pas de formules : « 5 $ et 10 $ » y reste du texte
+  return options.math === false ? marked : renderMathInHtml(marked)
 }
 
 /** Couleurs et police choisies dans les Paramètres, telles que dans l'aperçu. */

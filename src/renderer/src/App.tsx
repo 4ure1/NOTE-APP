@@ -99,9 +99,11 @@ import ExternalChangeBar, { ExternalChangeReason } from './components/ExternalCh
 import { copyNoteName } from './utils/copyNoteName'
 import { previewThemeMessage } from './utils/appTheme'
 import { previewKeepsEscape } from './utils/previewBusy'
+import { markdownToHtml } from './utils/markdownHtml'
 import { formatRelativeDate } from './utils/relativeDate'
 import getCaretCoordinates from 'textarea-caret'
 import { describeApiError, isAccessDenied, notifyApiError, ensureSuccess } from './utils/apiError'
+import { frameShowsFile, PREVIEW_FRAME_ATTR, receivePreviewMessage } from './utils/previewMessages'
 
 // TypeScript definition to support non-standard webview tag in JSX
 declare global {
@@ -2197,7 +2199,9 @@ function App() {
         format: 'html',
         title: getNoteTitle(),
         content: fileContent,
-        htmlRendered: await exportCopyOf(fileContent),
+        htmlRendered: isHtml
+          ? await exportCopyOf(fileContent)
+          : await exportCopyOf(markdownToHtml(fileContent), { math: false }),
         notePath: currentFile || undefined,
         extraCss: exportExtraCss()
       })
@@ -2262,24 +2266,9 @@ function App() {
   useEffect(() => {
     const captureCurrentFullscreenScroll = () => {
       if (!currentFile) return
-      if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {
-        try {
-          const w = fullscreenHtmlIframeRef.current.contentWindow
-          const scrollY =
-            w.scrollY ||
-            (w.document?.documentElement ? w.document.documentElement.scrollTop : 0) ||
-            (w.document?.body ? w.document.body.scrollTop : 0)
-          const docHeight = Math.max(
-            w.document?.documentElement?.scrollHeight || 0,
-            w.document?.body?.scrollHeight || 0
-          )
-          const max = docHeight - w.innerHeight
-          const ratio = max > 0 ? scrollY / max : 0
-          localStorage.setItem('html_scroll_' + currentFile, JSON.stringify({ scrollY, ratio }))
-        } catch (err) {
-          console.debug('[App]', err)
-        }
-      } else if (!isPdf && !isHtml && fullscreenMarkdownRef.current) {
+      // Note HTML : rien à relever, l'aperçu plein écran rapporte sa position (HTML_SCROLL_UPDATE,
+      // gardée par handleMessage) ; son document n'est pas lisible d'ici (chantier 3b-2)
+      if (!isPdf && !isHtml && fullscreenMarkdownRef.current) {
         try {
           const el = fullscreenMarkdownRef.current
           const max = el.scrollHeight - el.clientHeight
@@ -2315,92 +2304,58 @@ function App() {
     }
 
     const handleMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'OPEN_EXTERNAL_URL') {
+      // Seulement une iframe d'aperçu de la fenêtre, sous une forme du protocole (utils/previewMessages.ts)
+      const received = receivePreviewMessage(event, { allowSelf: true })
+      if (!received) return
+      const { message, frame } = received
+      const fullscreenFrame = fullscreenHtmlIframeRef.current
+      const fromFullscreen = !!frame && frame === fullscreenFrame
+      // Position gardée seulement si elle vient d'un aperçu de la note ouverte
+      const keepScroll = (data: { scrollY?: number; ratio?: number }): boolean => {
+        if (data.ratio === undefined || !frameShowsFile(frame, currentFile)) return false
+        try {
+          localStorage.setItem(
+            'html_scroll_' + currentFile,
+            JSON.stringify({ scrollY: data.scrollY, ratio: data.ratio })
+          )
+        } catch (err) {
+          console.debug('[App]', err)
+        }
+        return true
+      }
+      if (!frame && message.type !== 'HTML_EXIT_FULLSCREEN') return
+      if (message.type === 'OPEN_EXTERNAL_URL') {
         // Seule l'iframe plein écran est traitée ici (l'aperçu normal l'est par CodeWorkspace)
-        const frame = fullscreenHtmlIframeRef.current
-        if (!frame || event.source !== frame.contentWindow) return
-        if (typeof event.data.href !== 'string') return
-        window.api.openExternalUrl(event.data.href).catch((err: unknown) => {
+        if (!fromFullscreen) return
+        window.api.openExternalUrl(message.href).catch((err: unknown) => {
           notifyApiError('Ouverture du lien', err)
         })
-        return
-      }
-      if (event.data?.type === 'HTML_EXIT_FULLSCREEN') {
-        if (currentFile && event.data?.ratio !== undefined) {
-          try {
-            localStorage.setItem(
-              'html_scroll_' + currentFile,
-              JSON.stringify({
-                scrollY: event.data.scrollY,
-                ratio: event.data.ratio
-              })
-            )
-          } catch (err) {
-            console.debug('[App]', err)
-          }
-        } else {
-          captureCurrentFullscreenScroll()
-        }
+      } else if (message.type === 'HTML_EXIT_FULLSCREEN') {
+        if (!keepScroll(message)) captureCurrentFullscreenScroll()
         exitRenderFullscreen()
-      } else if (event.data?.type === 'HTML_TOGGLE_FULLSCREEN') {
-        if (currentFile && event.data?.ratio !== undefined) {
-          try {
-            localStorage.setItem(
-              'html_scroll_' + currentFile,
-              JSON.stringify({
-                scrollY: event.data.scrollY,
-                ratio: event.data.ratio
-              })
-            )
-          } catch (err) {
-            console.debug('[App]', err)
-          }
-        } else if (isRenderFullscreenRef.current) {
-          captureCurrentFullscreenScroll()
-        }
+      } else if (message.type === 'HTML_TOGGLE_FULLSCREEN') {
+        if (!keepScroll(message) && isRenderFullscreenRef.current) captureCurrentFullscreenScroll()
         handleToggleRenderFullscreen()
-      } else if (event.data?.type === 'NF_SHORTCUT') {
+      } else if (message.type === 'NF_SHORTCUT') {
         // Raccourci tapé dans un aperçu : seules les actions autorisées à distance (jamais la suppression)
-        const actionId = event.data.actionId
-        if (
-          typeof actionId === 'string' &&
-          SHORTCUT_ACTIONS.some((a) => a.id === actionId && a.remote)
-        ) {
+        const actionId = message.actionId
+        if (SHORTCUT_ACTIONS.some((a) => a.id === actionId && a.remote)) {
           runShortcutActionRef.current(actionId)
         }
-      } else if (event.data?.type === 'TOGGLE_AI_WORKSPACE') {
-        handleToggleAi()
-      } else if (event.data?.type === 'TOGGLE_OUTLINE') {
-        handleToggleOutline()
-      } else if (event.data?.type === 'OUTLINE_ACTIVE_HEADING') {
-        const id = event.data.id || (event.data.line ? String(event.data.line) : null)
+      } else if (message.type === 'OUTLINE_ACTIVE_HEADING') {
+        // L'aperçu normal est suivi par CodeWorkspace
+        if (!fromFullscreen) return
+        const id = message.id || (message.line ? String(message.line) : null)
         if (id) setActiveHeadingId(id)
-      } else if (event.data?.type === 'REQUEST_ZOOM_CHANGE') {
-        const change = typeof event.data?.zoomChange === 'number' ? event.data.zoomChange : 10
-        applyZoom((prev) => prev + change)
-      } else if (event.data?.type === 'REQUEST_ZOOM_RESET') {
-        applyZoom(100)
-      } else if (event.data?.type === 'HTML_SCROLL_UPDATE') {
+      } else if (message.type === 'REQUEST_ZOOM_CHANGE') {
+        applyZoom((prev) => prev + message.zoomChange)
+      } else if (message.type === 'HTML_SCROLL_UPDATE') {
         // Seulement l'iframe plein écran : l'aperçu normal est suivi par CodeWorkspace
-        const fullscreenFrame = fullscreenHtmlIframeRef.current
-        if (currentFile && fullscreenFrame && event.source === fullscreenFrame.contentWindow) {
-          try {
-            localStorage.setItem(
-              'html_scroll_' + currentFile,
-              JSON.stringify({
-                scrollY: event.data.scrollY,
-                ratio: event.data.ratio
-              })
-            )
-          } catch (err) {
-            console.debug('[App]', err)
-          }
-        }
-      } else if (event.data?.type === 'PREVIEW_DOC_MUTATED') {
+        if (currentFile && fromFullscreen) keepScroll(message)
+      } else if (message.type === 'PREVIEW_DOC_MUTATED') {
         // Seulement l'iframe plein écran (l'aperçu normal est traité par CodeWorkspace), et seulement
         // si elle affiche la note ouverte : sinon le HTML d'une autre note serait enregistré dans celle-ci
-        const frame = fullscreenHtmlIframeRef.current
-        if (!frame || event.source !== frame.contentWindow) return
+        if (!fromFullscreen) return
         if (
           !previewMatchesNote({
             previewFile: fullscreenSrcDocFileRef.current,
@@ -2410,21 +2365,13 @@ function App() {
         ) {
           return
         }
-        const rawNewHtml = event.data.html
-        if (!rawNewHtml) return
-        const newHtml = rawNewHtml.replace(/\r\n/g, '\n')
+        const newHtml = message.html.replace(/\r\n/g, '\n')
         lastFullscreenMutationTimeRef.current = Date.now()
         lastFullscreenEmittedHtmlRef.current = newHtml
         // Plus de normalisation automatique (inactivité, blur) : seul Shift+Alt+F reformate la note
         handleContentChange(newHtml)
-      } else if (event.data?.type === 'OPEN_PDF_PAGE') {
-        // Seulement depuis une iframe d'aperçu de cette fenêtre
-        const fromPreview = Array.from(document.querySelectorAll('iframe')).some(
-          (frame) => frame.contentWindow === event.source
-        )
-        if (fromPreview && typeof event.data.href === 'string' && event.data.href) {
-          handleOpenPdfLink(event.data.href)
-        }
+      } else if (message.type === 'OPEN_PDF_PAGE') {
+        handleOpenPdfLink(message.href)
       }
     }
 
@@ -2440,9 +2387,7 @@ function App() {
     isPdf,
     exitRenderFullscreen,
     handleToggleRenderFullscreen,
-    handleToggleAi,
-    applyZoom,
-    handleToggleOutline
+    applyZoom
   ])
 
   // Écouter directement les événements matériels globaux d'Electron (before-input-event)
@@ -2452,24 +2397,8 @@ function App() {
       if (previewKeepsEscape()) return
       if (isRenderFullscreenRef.current) {
         if (currentFile) {
-          if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {
-            try {
-              const w = fullscreenHtmlIframeRef.current.contentWindow
-              const scrollY =
-                w.scrollY ||
-                (w.document?.documentElement ? w.document.documentElement.scrollTop : 0) ||
-                (w.document?.body ? w.document.body.scrollTop : 0)
-              const docHeight = Math.max(
-                w.document?.documentElement?.scrollHeight || 0,
-                w.document?.body?.scrollHeight || 0
-              )
-              const max = docHeight - w.innerHeight
-              const ratio = max > 0 ? scrollY / max : 0
-              localStorage.setItem('html_scroll_' + currentFile, JSON.stringify({ scrollY, ratio }))
-            } catch (err) {
-              console.debug('[App]', err)
-            }
-          } else if (!isPdf && !isHtml && fullscreenMarkdownRef.current) {
+          // Note HTML : position déjà rapportée par l'aperçu (HTML_SCROLL_UPDATE)
+          if (!isPdf && !isHtml && fullscreenMarkdownRef.current) {
             try {
               const el = fullscreenMarkdownRef.current
               const max = el.scrollHeight - el.clientHeight
@@ -4748,7 +4677,7 @@ function App() {
                             }}
                             isOutlineOpen={isOutlineOpen}
                             onToggleOutline={handleToggleOutline}
-                            onSaveForPhone={isHtml ? () => void saveNoteForPhone() : undefined}
+                            onSaveForPhone={isPdf ? undefined : () => void saveNoteForPhone()}
                             isInsertBarOpen={insertBar.open}
                             onToggleInsertBar={isHtml ? () => toggleInsertBar(false) : undefined}
                           />
@@ -4773,7 +4702,6 @@ function App() {
                               }
                               isHtmlFullscreen={isRenderFullscreen}
                               allNotes={files}
-                              onToggleHtmlFullscreen={handleToggleRenderFullscreen}
                               zoomLevel={zoomLevel}
                               isZenMode={isZenMode}
                               isTypewriterMode={isTypewriterMode}
@@ -6368,6 +6296,7 @@ function App() {
             >
             <iframe
               ref={fullscreenHtmlIframeRef}
+              {...{ [PREVIEW_FRAME_ATTR]: currentFile ?? '' }}
               title="Fullscreen HTML Preview"
               srcDoc={fullscreenHtmlSrcDoc}
               onLoad={() => {

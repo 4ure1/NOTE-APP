@@ -9,6 +9,8 @@ export interface DocxPicture {
   w: number
   h: number
   alt: string
+  /** Pixels sous la ligne d'écriture, dans une phrase. */
+  drop?: number
 }
 
 export interface DocxRun {
@@ -570,7 +572,8 @@ export function sanitizeDocxModel(raw: unknown): DocxModel | null {
       data: ok && data <= MAX_PICTURE_DATA ? src : '',
       w: int(s.w, 1, 4000) ?? 1,
       h: int(s.h, 1, 4000) ?? 1,
-      alt: typeof s.alt === 'string' ? s.alt.slice(0, 200) : ''
+      alt: typeof s.alt === 'string' ? s.alt.slice(0, 200) : '',
+      ...(int(s.drop, 0, 200) ? { drop: int(s.drop, 0, 200) } : {})
     })
   }
 

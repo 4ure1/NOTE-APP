@@ -1,3 +1,5 @@
+import { receivePreviewMessage } from './previewMessages'
+
 /**
  * Un aperçu est occupé (dessin, traits sélectionnés, choix d'une icône) : Échap y sert d'abord. Échap arrive
  * aussi à l'app par le main, avant ou après l'aperçu : elle l'ignore pendant, et juste après.
@@ -36,10 +38,9 @@ export function previewKeepsEscape(now = Date.now()): boolean {
 
 export function installPreviewBusy(win: Window): void {
   win.addEventListener('message', (event) => {
-    if (event.data?.type !== 'NF_BUSY') return
-    const own = Array.from(win.document.querySelectorAll('iframe')).some(
-      (f) => f.contentWindow === event.source
-    )
-    if (own) noteBusy(event.source, event.data.busy === true)
+    const received = receivePreviewMessage(event, { win })
+    if (received?.message.type === 'NF_BUSY' && received.frame) {
+      noteBusy(event.source, received.message.busy)
+    }
   })
 }

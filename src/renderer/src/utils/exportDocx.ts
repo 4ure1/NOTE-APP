@@ -112,7 +112,11 @@ async function drawSvg(svg: Element, kind: 'icon' | 'math' | 'other'): Promise<D
   copy.setAttribute('height', String(h))
   const text = new XMLSerializer().serializeToString(copy)
   const alt = svg.getAttribute('aria-label') || (kind === 'math' ? 'Formule' : 'Dessin')
-  return { data: await toPng(svgUrl(text), w, h), w, h, alt }
+  // Sous la ligne d'écriture : MathJax l'écrit en ex, une icône descend d'un quart
+  const below = /vertical-align:\s*-([\d.]+)ex/.exec(svg.getAttribute('style') || '')
+  const drop =
+    kind === 'icon' ? Math.round(h * 0.24) : below ? Math.round(parseFloat(below[1]) * 8) : 0
+  return { data: await toPng(svgUrl(text), w, h), w, h, alt, ...(drop ? { drop } : {}) }
 }
 
 /** Image de la note (déjà intégrée en data:) ; les formats que Word ne lit pas deviennent des PNG. */
@@ -132,8 +136,11 @@ async function drawImage(img: HTMLImageElement): Promise<DocxPicture> {
 }
 
 /** Modèle Word d'une note ; html : note dont les images locales sont déjà intégrées. */
-export async function docxModelOf(html: string): Promise<DocxModel> {
-  const copy = await exportCopyOf(html)
+export async function docxModelOf(
+  html: string,
+  options: { math?: boolean } = {}
+): Promise<DocxModel> {
+  const copy = await exportCopyOf(html, options)
   const doc = new DOMParser().parseFromString(copy, 'text/html')
   const pictures: DocxPicture[] = []
   const put = async (el: Element, draw: () => Promise<DocxPicture>): Promise<void> => {

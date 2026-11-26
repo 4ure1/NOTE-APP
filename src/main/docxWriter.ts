@@ -8,6 +8,7 @@ import {
   LevelFormat,
   Packer,
   Paragraph,
+  RunProperties,
   ShadingType,
   Table,
   TableCell,
@@ -46,12 +47,17 @@ const line = (
   style: (typeof BorderStyle)[keyof typeof BorderStyle] = BorderStyle.SINGLE
 ): { style: typeof style; size: number; color: string } => ({ style, size, color })
 
-function imageOf(model: DocxModel, index: number, maxWidth: number): ImageRun | null {
+function imageOf(
+  model: DocxModel,
+  index: number,
+  maxWidth: number,
+  inText: boolean
+): ImageRun | null {
   const p = model.pictures[index]
   const m = p && /^data:image\/(png|jpeg|gif);base64,(.+)$/.exec(p.data)
   if (!m) return null
   const scale = Math.min(1, maxWidth / p.w, 900 / p.h)
-  return new ImageRun({
+  const image = new ImageRun({
     type: m[1] === 'jpeg' ? 'jpg' : (m[1] as 'png' | 'gif'),
     data: Buffer.from(m[2], 'base64'),
     transformation: {
@@ -60,6 +66,14 @@ function imageOf(model: DocxModel, index: number, maxWidth: number): ImageRun | 
     },
     altText: { name: p.alt || 'Image', title: p.alt || 'Image', description: p.alt || 'Image' }
   })
+  // Formule ou icône dans une phrase : descendue sous la ligne. ImageRun ne prend pas de mise en forme de
+  // texte, elle est ajoutée à son élément <w:r>.
+  const drop = inText && p.drop ? Math.round(p.drop * scale * 0.75 * 2) / 2 : 0
+  if (drop) {
+    const root = (image as unknown as { root: unknown[] }).root
+    root.unshift(new RunProperties({ position: `-${drop}pt` }))
+  }
+  return image
 }
 
 function textRun(r: DocxRun, extra: { font?: string; size?: number } = {}): TextRun {
@@ -81,10 +95,11 @@ function textRun(r: DocxRun, extra: { font?: string; size?: number } = {}): Text
 
 function inline(model: DocxModel, runs: DocxRun[], maxWidth: number): ParagraphChild[] {
   const out: ParagraphChild[] = []
+  const inText = runs.some((r) => r.text)
   for (const r of runs) {
     if (r.break) out.push(new TextRun({ break: 1 }))
     else if (r.picture !== undefined) {
-      const image = imageOf(model, r.picture, maxWidth)
+      const image = imageOf(model, r.picture, maxWidth, inText)
       if (image) out.push(image)
     } else if (r.link) out.push(new ExternalHyperlink({ link: r.link, children: [textRun(r)] }))
     else out.push(textRun(r))

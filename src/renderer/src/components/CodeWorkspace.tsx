@@ -51,6 +51,8 @@ import { enterJumpsToNextListField } from '../utils/listFieldEnter'
 import { notesThemeHref, resolveNotesThemeVariable } from '../utils/notesTheme'
 import { previewMatchesNote } from '../utils/noteSaveGuard'
 import { notifyApiError } from '../utils/apiError'
+import { frameShowsFile, PREVIEW_FRAME_ATTR, receivePreviewMessage } from '../utils/previewMessages'
+import { readAppMessage } from '../utils/previewProtocol'
 
 loader.config({ monaco })
 
@@ -74,7 +76,6 @@ interface CodeWorkspaceProps {
   isHtmlFullscreen?: boolean
   /** Notes et PDF du dossier (barre d'insertion). */
   allNotes?: string[]
-  onToggleHtmlFullscreen?: () => void
   zoomLevel?: number
   isZenMode?: boolean
   isTypewriterMode?: boolean
@@ -529,6 +530,8 @@ export const prepareHtmlPreview = (
         var sanitizePastedHtml = ${sanitizePastedHtml.toString()};
         // Défilement voulu par l'utilisateur : source de src/shared/scrollIntent.ts (fonction autonome)
         var isUserScrollIntent = ${isUserScrollIntent.toString()};
+        // Messages de l'app relus : source de src/shared/previewProtocol.ts (fonction autonome)
+        var readAppMessage = ${readAppMessage.toString()};
         var lastScrollGestureAt = 0;
         ['wheel', 'touchmove', 'keydown', 'pointerdown'].forEach(function(type) {
           document.addEventListener(type, function(e) {
@@ -2429,8 +2432,12 @@ export const prepareHtmlPreview = (
         }
 
         // Écouter les ordres explicites de synchronisation de scroll et de zoom
-        window.addEventListener('message', function(event) {
-          if (!event.data) return;
+        window.addEventListener('message', function(rawEvent) {
+          // Seulement l'app, sous une forme connue (le script de la note peut aussi poster ici)
+          if (rawEvent.source !== window.parent) return;
+          var appMessage = readAppMessage(rawEvent.data);
+          if (!appMessage) return;
+          var event = { data: appMessage };
 
           if (event.data.type === 'SYNC_SCROLL_FROM_CODE') {
             stopRestore();
@@ -2496,11 +2503,11 @@ export const prepareHtmlPreview = (
             }
           } else if (event.data.type === 'SET_SCROLL') {
             startRestore(event.data.scrollY, event.data.ratio, event.data.preferRatio);
-          } else if (event.data.type === 'NF_INSERT' && event.source === window.parent) {
+          } else if (event.data.type === 'NF_INSERT') {
             if (event.data.item) previewInsert.insert(event.data.item);
-          } else if (event.data.type === 'NF_INSERT_DRAG' && event.source === window.parent) {
+          } else if (event.data.type === 'NF_INSERT_DRAG') {
             if (event.data.item) previewInsert.drag(event.data.phase, event.data.x, event.data.y, event.data.item);
-          } else if (event.data.type === 'NF_DRAW' && event.source === window.parent) {
+          } else if (event.data.type === 'NF_DRAW') {
             if (inkTool.isActive()) inkTool.stop();
             else {
               var drawCanvas = previewInsert.openCanvas();
@@ -2509,9 +2516,9 @@ export const prepareHtmlPreview = (
                 drawCanvas.scrollIntoView({ block: 'nearest' });
               }
             }
-          } else if (event.data.type === 'NF_SHAPE_SAVED' && event.source === window.parent) {
+          } else if (event.data.type === 'NF_SHAPE_SAVED') {
             canvasEditor.shapeSaved(event.data.done === true);
-          } else if (event.data.type === 'NF_CODE_TOKENS' && event.source === window.parent) {
+          } else if (event.data.type === 'NF_CODE_TOKENS') {
             codeColors.receive(event.data.blocks);
           } else if (event.data.type === 'SET_SHORTCUTS') {
             nfShortcuts = Array.isArray(event.data.combos) ? event.data.combos : [];
@@ -2680,7 +2687,6 @@ export default function CodeWorkspace({
   editorMode,
   isHtmlFullscreen: externalFullscreen,
   allNotes = [],
-  onToggleHtmlFullscreen: externalToggleFullscreen,
   zoomLevel,
   isZenMode = false,
   isTypewriterMode = false,
@@ -2954,66 +2960,41 @@ export default function CodeWorkspace({
   // Listen for messages from inside the iframe (like Esc press or trigger fullscreen)
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'OPEN_EXTERNAL_URL') {
-        // Seule l'iframe d'aperçu de ce composant peut demander l'ouverture d'un lien web
-        if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return
-        if (typeof event.data.href !== 'string') return
-        window.api.openExternalUrl(event.data.href).catch((err: unknown) => {
-          notifyApiError('Ouverture du lien', err)
-        })
-        return
-      }
-      if (event.data?.type === 'HTML_EXIT_FULLSCREEN') {
-        if (typeof event.data?.scrollY === 'number') {
-          activePreviewScrollYRef.current = event.data.scrollY
-        }
-        if (typeof event.data?.ratio === 'number') {
-          activePreviewRatioRef.current = event.data.ratio
-        }
-        if (event.data?.ratio !== undefined && currentFilePath) {
-          try {
-            localStorage.setItem(
-              'html_scroll_' + currentFilePath,
-              JSON.stringify({
-                scrollY: event.data.scrollY,
-                ratio: event.data.ratio
-              })
-            )
-          } catch (err) {
-            console.debug('[Aperçu]', err)
+      // Seulement une iframe d'aperçu de la fenêtre, sous une forme du protocole (utils/previewMessages.ts)
+      const received = receivePreviewMessage(event, { allowSelf: true })
+      if (!received) return
+      const { message, frame } = received
+      const ownFrame = !!frame && !!iframeRef.current && frame === iframeRef.current
+      if (message.type === 'HTML_EXIT_FULLSCREEN') {
+        // Notre aperçu, l'aperçu plein écran de la même note, ou Échap dans Monaco (sans position)
+        if (frame && !ownFrame && !frameShowsFile(frame, currentFilePath)) return
+        if (message.ratio !== undefined && message.scrollY !== undefined) {
+          activePreviewScrollYRef.current = message.scrollY
+          activePreviewRatioRef.current = message.ratio
+          if (currentFilePath) {
+            try {
+              localStorage.setItem(
+                'html_scroll_' + currentFilePath,
+                JSON.stringify({ scrollY: message.scrollY, ratio: message.ratio })
+              )
+            } catch (err) {
+              console.debug('[Aperçu]', err)
+            }
           }
         }
         // App écoute le même message et quitte le plein écran externe (pas de bascule ici)
         setInternalFullscreen(false)
-      } else if (event.data?.type === 'HTML_ENTER_FULLSCREEN') {
-        if (typeof event.data?.scrollY === 'number') {
-          activePreviewScrollYRef.current = event.data.scrollY
-        }
-        if (typeof event.data?.ratio === 'number') {
-          activePreviewRatioRef.current = event.data.ratio
-        }
-        if (event.data?.ratio !== undefined && currentFilePath) {
-          try {
-            localStorage.setItem(
-              'html_scroll_' + currentFilePath,
-              JSON.stringify({
-                scrollY: event.data.scrollY,
-                ratio: event.data.ratio
-              })
-            )
-          } catch (err) {
-            console.debug('[Aperçu]', err)
-          }
-        }
-        if (externalToggleFullscreen && !externalFullscreen) {
-          externalToggleFullscreen()
-        } else {
-          setInternalFullscreen(true)
-        }
-      } else if (event.data?.type === 'HTML_SCROLL_UPDATE' && currentFilePath) {
-        // Seulement notre iframe, et seulement si elle affiche cette note : sinon la position d'un
-        // autre panneau, ou de la note précédente, remplacerait celle de la note ouverte
-        if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return
+        return
+      }
+      // Tout le reste : seulement notre iframe
+      if (!ownFrame) return
+      if (message.type === 'OPEN_EXTERNAL_URL') {
+        window.api.openExternalUrl(message.href).catch((err: unknown) => {
+          notifyApiError('Ouverture du lien', err)
+        })
+      } else if (message.type === 'HTML_SCROLL_UPDATE' && currentFilePath) {
+        // Seulement si elle affiche cette note : sinon la position de la note précédente remplacerait
+        // celle de la note ouverte
         if (
           !previewMatchesNote({
             previewFile: srcDocFileRef.current,
@@ -3023,24 +3004,17 @@ export default function CodeWorkspace({
         ) {
           return
         }
-        if (typeof event.data?.scrollY === 'number') {
-          activePreviewScrollYRef.current = event.data.scrollY
-        }
-        if (typeof event.data?.ratio === 'number') {
-          activePreviewRatioRef.current = event.data.ratio
-        }
+        activePreviewScrollYRef.current = message.scrollY
+        activePreviewRatioRef.current = message.ratio
         try {
           localStorage.setItem(
             'html_scroll_' + currentFilePath,
-            JSON.stringify({
-              scrollY: event.data.scrollY,
-              ratio: event.data.ratio
-            })
+            JSON.stringify({ scrollY: message.scrollY, ratio: message.ratio })
           )
         } catch (err) {
           console.debug('[Aperçu]', err)
         }
-      } else if (event.data?.type === 'SYNC_SCROLL_FROM_PREVIEW') {
+      } else if (message.type === 'SYNC_SCROLL_FROM_PREVIEW') {
         if (editorModeRef.current !== 'live') return
         if (isScrollingFromCodeRef.current) return
         if (!editorRef.current) return
@@ -3060,19 +3034,18 @@ export default function CodeWorkspace({
           isScrollingFromPreviewRef.current = false
         }, 100)
 
-        const targetLine = event.data.line
-        if (event.data.isAtTop) {
+        const targetLine = message.line
+        if (message.isAtTop) {
           editorRef.current.setScrollTop(0)
-        } else if (event.data.isAtBottom) {
+        } else if (message.isAtBottom) {
           editorRef.current.setScrollTop(editorRef.current.getScrollHeight())
-        } else if (typeof targetLine === 'number' && targetLine > 0) {
+        } else if (targetLine > 0) {
           const top = editorRef.current.getTopForLineNumber(targetLine)
           editorRef.current.setScrollTop(Math.max(0, top - 15))
         }
-      } else if (event.data?.type === 'PREVIEW_DOC_MUTATED') {
-        // Seulement notre iframe, et seulement si elle affiche la note ouverte (sinon le HTML d'une
-        // autre note serait enregistré dans celle-ci)
-        if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return
+      } else if (message.type === 'PREVIEW_DOC_MUTATED') {
+        // Seulement si elle affiche la note ouverte (sinon le HTML d'une autre note serait enregistré
+        // dans celle-ci)
         if (
           !previewMatchesNote({
             previewFile: srcDocFileRef.current,
@@ -3082,9 +3055,7 @@ export default function CodeWorkspace({
         ) {
           return
         }
-        const rawNewHtml = event.data.html
-        if (!rawNewHtml) return
-        const newHtml = rawNewHtml.replace(/\r\n/g, '\n')
+        const newHtml = message.html.replace(/\r\n/g, '\n')
 
         if (newHtml !== lastEmittedPreviewHtmlRef.current) {
           lastEmittedPreviewHtmlRef.current = newHtml
@@ -3118,16 +3089,16 @@ export default function CodeWorkspace({
           }
         }
         // Plus de normalisation automatique (inactivité, blur) : seul Shift+Alt+F reformate la note
-      } else if (event.data?.type === 'OUTLINE_ACTIVE_HEADING') {
+      } else if (message.type === 'OUTLINE_ACTIVE_HEADING') {
         if (onActiveHeadingChange) {
-          const activeKey = event.data.id || (event.data.line ? String(event.data.line) : null)
+          const activeKey = message.id || (message.line ? String(message.line) : null)
           if (activeKey) onActiveHeadingChange(activeKey)
         }
       }
     }
     window.addEventListener('message', handleMessage)
     return () => window.removeEventListener('message', handleMessage)
-  }, [externalToggleFullscreen, externalFullscreen, currentFilePath, onActiveHeadingChange])
+  }, [currentFilePath, onActiveHeadingChange])
 
   // Navigation ciblée depuis le plan (Outline)
   useEffect(() => {
@@ -3208,14 +3179,8 @@ export default function CodeWorkspace({
 
   const handleIframeLoad = () => {
     try {
-      if (iframeRef.current?.contentDocument) {
-        const doc = iframeRef.current.contentDocument
-        if (doc.body) {
-          doc.body.contentEditable = isLivePreviewEditable ? 'true' : 'false'
-          doc.body.spellcheck = false
-        }
-      }
-
+      // contenteditable et spellcheck sont déjà posés sur le <body> par prepareHtmlPreview : l'app ne
+      // touche plus au document de l'aperçu (chantier 3b-2)
       let scrollY = activePreviewScrollYRef.current
       let ratio = activePreviewRatioRef.current
       if ((!scrollY || scrollY === 0) && currentFilePath) {
@@ -3664,6 +3629,7 @@ export default function CodeWorkspace({
             <iframe
               key={previewKey}
               ref={iframeRef}
+              {...{ [PREVIEW_FRAME_ATTR]: currentFilePath }}
               title="Live Sandbox Preview"
               srcDoc={memoizedSrcDoc}
               onLoad={handleIframeLoad}

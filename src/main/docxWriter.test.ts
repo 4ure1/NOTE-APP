@@ -111,6 +111,19 @@ describe('fichier Word', () => {
     expect(Number(cx) / 9525).toBe(642)
   })
 
+  it('formule dans une phrase : descendue ; seule sur sa ligne : non', async () => {
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const pictures = [{ data: 'data:image/png;base64,' + png, w: 40, h: 20, alt: 'f', drop: 8 }]
+    const inside = xml(
+      await write({ pictures, blocks: [{ t: 'p', runs: [{ text: 'a ' }, { picture: 0 }] }] })
+    )
+    expect(inside).toMatch(/<w:r><w:rPr><w:position w:val="-6pt"\/><\/w:rPr><w:drawing>/)
+    expect(
+      xml(await write({ pictures, blocks: [{ t: 'p', runs: [{ picture: 0 }] }] }))
+    ).not.toContain('w:position')
+  })
+
   it('note vide : un fichier valide quand même', async () => {
     expect(xml(await write({ pictures: [], blocks: [] }))).toContain('Titre')
   })

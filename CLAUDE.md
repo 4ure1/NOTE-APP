@@ -99,13 +99,22 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
    L'utilisateur s'en charge.
 
 ## Chantiers en attente
-### 3b (isoler le JavaScript des notes ; 3b-1, 3b-3 et 3b-4 : faits)
-- 3b-2 : iframes d'aperçu sans `allow-same-origin`, protocole de messages fermé et validé
-  (`src/shared/previewProtocol.ts`), jeton par rendu, geste réel (2 s), substitut `localStorage` en mémoire,
-  refus journalisés côté main, note piégée étendue.
-- Le JS d'une note tourne dans l'iframe d'aperçu : les contrôles `event.source` (`OPEN_PDF_PAGE`,
-  `PREVIEW_DOC_MUTATED`, `HTML_SCROLL_UPDATE`) ne l'arrêtent donc pas. Il peut aussi appeler `closeReady` /
-  `setUnsavedChanges` via `window.parent.api` (fermeture sans écrire la saisie en attente).
+### 3b (isoler le JavaScript des notes ; 3b-1, 3b-3, 3b-4, 3b-2a et 3b-2b : faits)
+- 3b-2a (fait) : messages app ↔ aperçu en liste fermée, relus champ par champ (`src/shared/previewProtocol.ts` :
+  `readPreviewMessage`, `readAppMessage` autonome injectée dans l'iframe). Côté app, toujours
+  `receivePreviewMessage` (`utils/previewMessages.ts`) : seulement une iframe marquée `data-nf-preview`
+  (valeur = chemin de la note affichée, `frameShowsFile`), refus dans la console. L'iframe n'écoute que
+  `window.parent`. Un nouveau message doit être ajouté au protocole et à ses tests.
+- 3b-2b (fait) : l'app ne lit plus rien dans le document d'un aperçu (ni `contentDocument`, ni `scrollY`) : la
+  position du plein écran HTML est celle que l'aperçu rapporte (`HTML_SCROLL_UPDATE`, ou celle d'Échap).
+- Reste : 3b-2c (retrait de `allow-same-origin`, MathJax intégré au document car un `file://`
+  est refusé à une origine opaque, `localStorage` en mémoire, suppression du protocole `note-pdf` que le JS
+  d'une note lit même isolé), 3b-2d (geste réel par `navigator.userActivation` côté app, jeton, refus
+  journalisés côté main, note piégée étendue).
+- Essai Electron (`file://`, CSP de l'app) : avec `allow-same-origin`, le JS d'une note lit `window.parent.api`
+  et des fichiers du PC (`fetch('file:///C:/Windows/win.ini')`). Le JS d'une note tourne dans l'iframe
+  d'aperçu : il peut envoyer tous les messages du protocole (formes valides) et appeler `closeReady` /
+  `setUnsavedChanges` via `window.parent.api` jusqu'à 3b-2c.
 
 ### Dette
 - Les clés `localStorage` indexées par chemin (`pdf_page_<chemin>`, `html_scroll_<chemin>`) ne suivent pas
@@ -219,7 +228,8 @@ agent Ollama locaux. Cible Windows 11 uniquement ; shell principal PowerShell.
   des Paramètres, thème (`src/shared/standaloneHtml.ts`). Le PDF reçoit la même copie, imprimée par une session jetable
   (`src/main/printPdf.ts`, pas d'adresse `data:` : 2 Mo au plus), en couleurs claires (`src/shared/printCss.ts`,
   à compléter si le thème gagne une variable). Word : `docxModel.ts` (note → blocs, revérifiés par le main), `docxWriter.ts`,
-  canvas / formules / icônes dessinés en PNG par l'interface (`utils/exportDocx.ts`), images par `embed-note-assets` ; les
+  canvas / formules / icônes dessinés en PNG par l'interface (`utils/exportDocx.ts`), images par `embed-note-assets`.
+  Note Markdown : `utils/markdownHtml.ts` (moteur et filtre de l'aperçu), puis les mêmes exports, sans formules ; les
   canvas y sont réduits à l'écran par `--cw` (`markCanvasWidths`, sans JavaScript). Une
   note envoyée telle quelle n'a pas son thème (lien vers `.theme/notes.css`).
 - Alignement souple : `createSnapping` (`src/shared/snapping.ts`, calcul pur) accroche à 6 px d'écran (Alt l'ignore) ;

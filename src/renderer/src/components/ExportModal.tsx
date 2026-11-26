@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react'
 import Modal from './Modal'
 import { docxModelOf } from '../utils/exportDocx'
+import { markdownToHtml } from '../utils/markdownHtml'
 import { describeExportGaps, exportCopyOf, exportExtraCss } from '../utils/exportCopy'
 import { PdfIcon, DocIcon, GlobeIcon, ShareIcon, XIcon } from './Icons'
 
@@ -39,24 +40,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setExportMessage(null)
     try {
       if (window.api?.exportNote) {
+        // Note Markdown : mise en forme par le moteur de l'aperçu
+        const options = { math: !!htmlRendered }
+        const source = htmlRendered ?? markdownToHtml(content)
         // Word : note lue en blocs, images locales intégrées d'abord
         let docx: unknown
         let lost: { missing?: string[]; remoteImages?: number } = {}
-        if (selectedFormat === 'docx' && htmlRendered) {
-          const ready = await window.api.embedNoteAssets(htmlRendered, currentFilePath)
+        if (selectedFormat === 'docx') {
+          const ready = await window.api.embedNoteAssets(source, currentFilePath)
           if (!ready.success) throw new Error(ready.error)
           lost = { missing: ready.missing, remoteImages: ready.remoteImages }
-          docx = await docxModelOf(ready.html)
+          docx = await docxModelOf(ready.html, options)
         }
         const res = await window.api.exportNote({
           format: selectedFormat,
           title: title.trim() || 'Note',
           content,
           // Les couleurs du code ne sont qu'affichées dans l'aperçu : écrites ici, dans l'export seulement
-          htmlRendered:
-            htmlRendered && selectedFormat !== 'docx'
-              ? await exportCopyOf(htmlRendered)
-              : htmlRendered || content,
+          htmlRendered: selectedFormat === 'docx' ? source : await exportCopyOf(source, options),
           notePath: currentFilePath,
           extraCss: exportExtraCss(),
           docx

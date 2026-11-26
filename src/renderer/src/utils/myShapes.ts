@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { MAX_SAVED_SHAPES, sanitizeShape, type SavedShape } from './noteShapes'
 import { notifyApiError } from './apiError'
+import { receivePreviewMessage } from './previewMessages'
 
 /**
  * « Mes formes » : liste du coffre ouvert, partagée par les barres d'insertion. Une forme y arrive par le
@@ -77,13 +78,12 @@ export async function addMyShape(raw: unknown): Promise<boolean> {
 export function installShapeSaver(win: Window): void {
   let busy = false
   win.addEventListener('message', (event) => {
-    if (event.data?.type !== 'NF_SAVE_SHAPE' || busy) return
-    const frame = Array.from(win.document.querySelectorAll('iframe')).find(
-      (f) => f.contentWindow === event.source
-    )
+    const received = receivePreviewMessage(event, { win })
+    if (received?.message.type !== 'NF_SAVE_SHAPE' || busy) return
+    const frame = received.frame
     if (!frame) return
     busy = true
-    void addMyShape(event.data.shape).then((done) => {
+    void addMyShape(received.message.shape).then((done) => {
       busy = false
       frame.contentWindow?.postMessage({ type: 'NF_SHAPE_SAVED', done }, '*')
     })
