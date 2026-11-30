@@ -280,4 +280,13 @@ describe('cleanPreviewDocument : couleur reprise par Entrée', () => {
       '<html><head></head><body><mjx-container>m</mjx-container></body></html>'
     )
   })
+
+  it('éditeur mathématique encore ouvert (.nf-m-ed) : son TeX courant est gardé sans les helpers', () => {
+    const doc = parse(
+      '<html><head></head><body><p>Soit <span class="nf-m-ed" data-injected-preview-helpers="true" data-nf-tex="$\\frac{a}{b}$"><span>a</span>/<span>b</span></span> ici</p></body></html>'
+    )
+    expect(cleanPreviewDocument(doc, { ...FULL, hadDoctype: false })).toBe(
+      '<html><head></head><body><p>Soit $\\frac{a}{b}$ ici</p></body></html>'
+    )
+  })
 })

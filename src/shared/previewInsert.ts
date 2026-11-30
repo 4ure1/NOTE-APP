@@ -13,6 +13,8 @@ export interface PreviewInsertItem {
   label?: string
   prefix?: string
   html?: string
+  mathId?: string
+  tex?: string
   icon?: boolean
   /** Forme : html est un canvas qui la contient ; dans un canvas, seule sa carte est posée. */
   node?: boolean
@@ -33,6 +35,8 @@ export interface PreviewInsertOptions {
   preview: (snippet: unknown) => DocumentFragment
   insertSnippet: (snippet: unknown) => void
   insertFragment: (fragment: DocumentFragment) => void
+  /** Insère un élément du catalogue mathématique. */
+  insertMath?: (mathId: string) => void
   /** Exécute sans ajouter d'étape d'annulation. */
   quietly: (run: () => void) => void
   drop: {
@@ -226,6 +230,11 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
 
   /** Insère à l'endroit du curseur (déjà placé). */
   function write(item: PreviewInsertItem): boolean {
+    if (item.kind === 'math') {
+      if (!item.mathId || !options.insertMath) return false
+      options.insertMath(item.mathId)
+      return true
+    }
     if (item.kind === 'snippet') {
       const snippet = item.prefix ? options.resolve(item.prefix) : null
       if (!snippet) return false
@@ -463,6 +472,13 @@ export function createPreviewInsert(doc: Document, options: PreviewInsertOptions
   }
 
   function contentOf(item: PreviewInsertItem): DocumentFragment | null {
+    if (item.kind === 'math') {
+      const f = doc.createDocumentFragment()
+      const s = doc.createElement('span')
+      s.textContent = item.label || item.tex || 'Maths'
+      f.appendChild(s)
+      return f
+    }
     if (item.kind === 'snippet') {
       const snippet = item.prefix ? options.resolve(item.prefix) : null
       return snippet ? options.preview(snippet) : null

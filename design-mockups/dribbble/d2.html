@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Design 2 — Arbre et chemin</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Design 2 : corrige D1. Deux colonnes (l'app est rangée en dossiers, pas en liste à plat),
+   chemin du fichier en haut, raccourcis visibles, barre d'état, un seul accent (bleu). */
+:root {
+  --side: #1a1d21;
+  --page: #212429;
+  --hover: #272b31;
+  --sel: #2d3239;
+  --line: #2c3036;
+  --text: #e4e6e9;
+  --text-2: #b9bec6;
+  --muted: #8a919b;
+  --accent: #7ea6f2;
+  --accent-bg: rgba(126, 166, 242, .14);
+  --ui: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1440px; height: 900px; overflow: hidden; }
+body { background: var(--page); color: var(--text); font: 13px/20px var(--ui); -webkit-font-smoothing: antialiased; }
+svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.app { display: grid; grid-template-columns: 268px 1fr; height: 900px; }
+
+.side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 12px 8px; }
+.row { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border-radius: 6px; color: var(--text-2); white-space: nowrap; }
+.row .k { margin-left: auto; font: 11px var(--mono); color: var(--muted); }
+.row .n { margin-left: auto; font-size: 12px; color: var(--muted); }
+.row.on { background: var(--sel); color: var(--text); }
+.side h4 { display: flex; align-items: center; justify-content: space-between; margin: 18px 10px 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.sep { height: 1px; background: var(--line); margin: 10px 6px; }
+.tree .row { height: 28px; }
+.tree .chev { width: 12px; height: 12px; color: var(--muted); }
+.tree .d1 { padding-left: 26px; } .tree .d2 { padding-left: 44px; }
+.ext { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; margin-left: auto; }
+.side .bottom { margin-top: auto; }
+
+.main { display: flex; flex-direction: column; min-width: 0; }
+.top { height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.top .path { display: flex; align-items: center; gap: 6px; }
+.top .path b { color: var(--text); font-weight: 500; }
+.top .grow { flex: 1; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 7px; padding: 2px; margin-right: 6px; }
+.seg span { padding: 2px 10px; border-radius: 5px; font-size: 12px; }
+.seg span.on { background: var(--sel); color: var(--text); }
+.btn { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; }
+.btn:hover { background: var(--hover); }
+
+.scroll { flex: 1; overflow: hidden; }
+.doc { padding: 40px 0 0; width: 720px; margin: 0 auto; }
+.tags { display: flex; gap: 6px; margin-bottom: 14px; }
+.tags span { font-size: 12px; padding: 1px 8px; border-radius: 4px; background: var(--hover); color: var(--text-2); }
+.doc h1 { font-size: 30px; line-height: 38px; font-weight: 600; letter-spacing: -.2px; }
+.meta { color: var(--muted); margin: 8px 0 22px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.doc h2 { font-size: 16px; font-weight: 600; margin: 24px 0 6px; }
+.doc p { color: var(--text-2); }
+.doc a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(126,166,242,.4); }
+pre { margin: 12px 0; background: #1b1e22; border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; font: 12.5px/20px var(--mono); color: #cfd5dd; }
+pre .k { color: #c792ea; } pre .f { color: #82aaff; } pre .s { color: #c3e88d; } pre .c { color: #6b7380; }
+.callout { margin: 14px 0; padding: 10px 14px; border-left: 3px solid #e5b55c; background: rgba(229, 181, 92, .08); color: var(--text-2); }
+
+.status { height: 26px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 12px; color: var(--muted); background: var(--side); }
+.status .ok { display: flex; align-items: center; gap: 6px; }
+.status .ok i { width: 6px; height: 6px; border-radius: 50%; background: #5cc58a; }
+.status .r { margin-left: auto; display: flex; gap: 18px; }
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.3l1-6.2L3 9.7l6.2-.9z"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+  <symbol id="sort" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></symbol>
+  <symbol id="export" viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 21h14"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="side">
+    <div class="row"><svg class="i"><use href="#plus"/></svg>Nouvelle note<span class="k">Ctrl N</span></div>
+    <div class="row"><svg class="i"><use href="#search"/></svg>Rechercher<span class="k">Ctrl P</span></div>
+    <div class="row"><svg class="i"><use href="#clock"/></svg>Récentes</div>
+
+    <h4>Favoris</h4>
+    <div class="row"><svg class="i"><use href="#star"/></svg>Fiche — réseaux TCP/IP</div>
+    <div class="row"><svg class="i"><use href="#star"/></svg>CSS grid : cheat sheet</div>
+
+    <h4>Dossiers<svg class="i"><use href="#sort"/></svg></h4>
+    <div class="tree">
+      <div class="row"><svg class="i chev"><use href="#down"/></svg><svg class="i"><use href="#folder"/></svg>Cours</div>
+      <div class="row d1"><svg class="i chev"><use href="#down"/></svg><svg class="i"><use href="#folder"/></svg>React</div>
+      <div class="row d2 on"><svg class="i"><use href="#file"/></svg>useEffect<span class="ext">html</span></div>
+      <div class="row d2"><svg class="i"><use href="#file"/></svg>Rendu et réconciliation<span class="ext">html</span></div>
+      <div class="row d2"><svg class="i"><use href="#file"/></svg>Brouillon<span class="ext">md</span></div>
+      <div class="row d1"><svg class="i chev"><use href="#right"/></svg><svg class="i"><use href="#folder"/></svg>Réseaux</div>
+      <div class="row d1"><svg class="i chev"><use href="#right"/></svg><svg class="i"><use href="#folder"/></svg>Algorithmique</div>
+      <div class="row"><svg class="i chev"><use href="#right"/></svg><svg class="i"><use href="#folder"/></svg>Projets</div>
+      <div class="row"><svg class="i chev"><use href="#right"/></svg><svg class="i"><use href="#folder"/></svg>Mémoire</div>
+    </div>
+
+    <div class="bottom">
+      <div class="sep"></div>
+      <div class="row"><svg class="i"><use href="#trash"/></svg>Corbeille<span class="n">3</span></div>
+      <div class="row"><svg class="i"><use href="#gear"/></svg>Paramètres</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <div class="path">Cours <svg class="i" style="width:12px"><use href="#right"/></svg> React <svg class="i" style="width:12px"><use href="#right"/></svg> <b>useEffect</b></div>
+      <span class="grow"></span>
+      <div class="seg"><span>Code</span><span class="on">Aperçu</span><span>Côte à côte</span></div>
+      <span class="btn"><svg class="i"><use href="#clock"/></svg></span>
+      <span class="btn"><svg class="i"><use href="#export"/></svg></span>
+      <span class="btn"><svg class="i"><use href="#spark"/></svg></span>
+      <span class="btn"><svg class="i"><use href="#more"/></svg></span>
+    </div>
+    <div class="scroll">
+      <article class="doc">
+        <div class="tags"><span>react</span><span>révisions</span></div>
+        <h1>Hooks React : useEffect</h1>
+        <div class="meta">Créée le 3 novembre, modifiée il y a 4 minutes</div>
+        <p>Un effet s’exécute <strong>après</strong> le rendu, une fois le DOM à jour. Le tableau de dépendances décide quand il repart ; une fonction renvoyée sert au nettoyage. Voir aussi <a>Rendu et réconciliation</a>.</p>
+        <h2>Abonnement avec nettoyage</h2>
+<pre><span class="k">useEffect</span>(() =&gt; {
+  <span class="k">const</span> id = <span class="f">setInterval</span>(tick, <span class="s">1000</span>)
+  <span class="k">return</span> () =&gt; <span class="f">clearInterval</span>(id) <span class="c">// au démontage</span>
+}, [tick])</pre>
+        <div class="callout">Sans tableau de dépendances, l’effet repart après chaque rendu.</div>
+        <h2>À retenir</h2>
+        <p>Un effet par préoccupation. Si une valeur se calcule à partir des props, ce n’est pas un effet : calculez-la pendant le rendu.</p>
+        <h2>Pièges</h2>
+        <p>Une fonction recréée à chaque rendu dans les dépendances relance l’effet en boucle : stabilisez-la avec useCallback ou déplacez-la dans l’effet.</p>
+      </article>
+    </div>
+    <div class="status">
+      <span class="ok"><i></i>Enregistré</span><span>HTML</span>
+      <span class="r"><span>412 mots</span><span>Ligne 18, colonne 4</span><span>UTF-8</span></span>
+    </div>
+  </main>
+</div>
+</body>
+</html>

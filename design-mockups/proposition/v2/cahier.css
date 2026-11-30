@@ -1,0 +1,36 @@
+/* Direction « Cahier de nuit » : un cahier Seyès d'étudiant, à l'encre, le soir.
+   Deux traits structurent tout : la réglure bleue et la marge rouge. Le reste se tait. */
+@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,700;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap');
+
+:root {
+  --encre: #121624;        /* fond : papier à la nuit, bleu encre */
+  --encre-2: #171c2c;      /* barre latérale */
+  --encre-3: #1e2437;      /* survol, champ */
+  --reglure: #232b42;      /* lignes Seyès fines */
+  --reglure-forte: #2d3754;/* lignes Seyès principales */
+  --papier: #ebe6da;       /* texte principal, blanc cassé papier */
+  --graphite: #a3aabd;     /* texte secondaire */
+  --gomme: #8f97ad;        /* texte discret (5,6 : 1 sur --encre-2) */
+  --marge: #ec5b73;        /* la marge rouge : élément signature */
+  --stylo: #8fb4ff;        /* encre bleue : liens, focus */
+  --surligneur: rgba(236, 91, 115, 0.13);
+
+  --ui: 'Atkinson Hyperlegible Next', 'Segoe UI', sans-serif;
+  --titre: 'Newsreader', Georgia, serif;
+  --pas: 8px;              /* le petit carreau Seyès : toute la grille en dérive */
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1440px; height: 900px; overflow: hidden; }
+body { background: var(--encre); color: var(--papier); font-family: var(--ui); font-size: 14px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+.ico { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+
+/* Réglure Seyès : 4 lignes fines, la 4e forte, tous les 8 px ; verticales tous les 32 px */
+.seyes {
+  background-image:
+    linear-gradient(to bottom, transparent calc(100% - 1px), var(--reglure-forte) 0),
+    linear-gradient(to bottom, transparent calc(100% - 1px), var(--reglure) 0),
+    linear-gradient(to right, transparent calc(100% - 1px), var(--reglure) 0);
+  background-size: 100% 32px, 100% 8px, 32px 100%;
+}
+.focus { outline: 2px solid var(--stylo); outline-offset: 2px; border-radius: 3px; }

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Après : en-tête de l'éditeur</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  .wrap { padding: 28px 36px; display: flex; flex-direction: column; gap: 14px; position: relative; height: 900px; }
+  .lbl { font-size: var(--fs-sm); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); display: flex; gap: 10px; align-items: center; }
+  .lbl b { color: #111; background: #f87171; padding: 2px 8px; border-radius: 4px; letter-spacing: .04em; }
+  .lbl b.ok { background: #4ade80; }
+  .bar { height: 52px; background: var(--editor-bg); border: 1px solid var(--border-color); border-radius: var(--radius-md); display: flex; align-items: center; gap: 6px; padding: 0 12px; }
+  .seg { display: flex; background: var(--surface-sunken); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 2px; }
+  .seg span { padding: 4px 11px; border-radius: 4px; font-size: var(--fs-sm); color: var(--text-secondary); }
+  .seg span.on { background: var(--surface-input); color: var(--text-strong); }
+  .ib { width: 30px; height: 30px; display: grid; place-items: center; border-radius: var(--radius-sm); color: var(--text-secondary); }
+  .ib.old { color: #a1a1aa; }
+  .btn { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: var(--radius-sm); font-size: var(--fs-sm); font-weight: 500; color: var(--text-primary); background: var(--surface-control); border: 1px solid var(--border-color); }
+  .btn.pri { background: var(--accent-strong); border-color: transparent; color: #fff; }
+  .oldbtn { height: 26px; display: flex; align-items: center; padding: 0 9px; border-radius: 6px; font-size: 12px; color: #e4e4e7; background: #27272a; }
+  .crumb { color: var(--text-muted); font-size: var(--fs-md); display: flex; gap: 6px; align-items: center; }
+  .crumb strong { color: var(--text-strong); font-weight: 600; }
+  .sp { flex: 1; }
+  .sep { width: 1px; height: 18px; background: var(--border-color); margin: 0 4px; }
+  .num { position: absolute; font-size: 10px; font-weight: 700; color: #f87171; }
+
+  .stage { flex: 1; display: flex; border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow: hidden; }
+  .doc { flex: 1; background: var(--editor-bg); display: flex; flex-direction: column; }
+  .doc .bar { border: 0; border-bottom: 1px solid var(--border-color); border-radius: 0; }
+  .page { padding: 34px 60px; max-width: 760px; }
+  .page h1 { font-size: 26px; color: var(--text-strong); margin-bottom: 10px; letter-spacing: -.02em; }
+  .meta { display: flex; gap: 8px; margin-bottom: 22px; font-size: var(--fs-sm); }
+  .meta span { padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.05); color: var(--text-secondary); }
+  .meta span.st { background: rgba(16,185,129,.12); color: #4ade80; }
+  .page p { color: #c4c4c4; font-size: 14.5px; line-height: 1.75; margin-bottom: 16px; }
+  .step { border-left: 3px solid var(--accent-color); background: rgba(56,189,248,.05); border-radius: 0 8px 8px 0; padding: 14px 18px; color: #c4c4c4; font-size: 14px; line-height: 1.7; }
+  .step b { color: var(--accent-color); display: block; margin-bottom: 4px; }
+  .ai { width: 340px; background: var(--surface-panel); border-left: 1px solid var(--border-color); display: flex; flex-direction: column; }
+  .tabs { display: flex; gap: 2px; padding: 10px; border-bottom: 1px solid var(--border-color); }
+  .tabs span { flex: 1; text-align: center; padding: 6px 0; border-radius: var(--radius-sm); font-size: var(--fs-sm); color: var(--text-secondary); display: flex; align-items: center; justify-content: center; gap: 5px; }
+  .tabs span.on { background: var(--surface-input); color: var(--text-strong); }
+  .tabs i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .msg { margin: 14px; padding: 12px; border-radius: var(--radius-md); background: var(--surface-raised); border: 1px solid var(--border-color); color: var(--text-primary); font-size: var(--fs-md); line-height: 1.55; }
+  .input { margin: auto 14px 14px; height: 74px; border-radius: var(--radius-md); border: 1px solid var(--border-input); background: var(--surface-sunken); padding: 10px 12px; color: var(--text-muted); font-size: var(--fs-md); }
+  .menu { position: absolute; right: 410px; top: 330px; width: 250px; background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); padding: 5px; z-index: 5; }
+  .menu div { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 5px; font-size: var(--fs-md); color: var(--text-primary); }
+  .menu div:first-child { background: rgba(255,255,255,.06); }
+  .menu hr { border: 0; border-top: 1px solid var(--border-color); margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="lbl"><b>Avant</b> ~17 contrôles, libellés mélangés, export ×3, Paramètres ×2</div>
+  <div class="bar">
+    <div class="seg"><span>Code</span><span class="on">Split</span><span>Aperçu</span></div>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><path d="M4 12h16M14 6l6 6-6 6"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><path d="m8 9-4 3 4 3M16 9l4 3-4 3"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M9 9h6v6H9z"/></svg></span>
+    <div class="sp"></div>
+    <span class="oldbtn">Export</span>
+    <span class="oldbtn">Partager</span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></span>
+    <span class="ib old"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span>
+  </div>
+
+  <div class="lbl" style="margin-top:10px"><b class="ok">Après</b> fil d'Ariane, 4 contrôles visibles, le reste dans « ⋯ »</div>
+  <div class="stage">
+    <div class="doc">
+      <div class="bar">
+        <div class="crumb">02 - Programmation Web <span>/</span> <strong>architecture-reseaux</strong></div>
+        <div class="sp"></div>
+        <div class="seg"><span>Code</span><span class="on">Côte à côte</span><span>Aperçu</span></div>
+        <div class="sp"></div>
+        <span class="btn"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Historique</span>
+        <span class="btn pri"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>Exporter</span>
+        <span class="ib focus"><svg class="ico" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></span>
+        <div class="sep"></div>
+        <span class="ib" style="color:var(--accent-color);background:var(--accent-soft)"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></span>
+      </div>
+      <div class="page">
+        <h1>Couche transport : TCP vs UDP</h1>
+        <div class="meta"><span class="st">● En cours</span><span>#réseaux</span><span>modifiée il y a 15 min</span></div>
+        <p>La couche 4 assure la communication de bout en bout entre les processus applicatifs distants.</p>
+        <div class="step"><b>Étape 1 : handshake 3-way</b>Établissement de la connexion : SYN → SYN-ACK → ACK avant tout échange de données applicatives.</div>
+      </div>
+    </div>
+    <div class="ai">
+      <div class="tabs"><span class="on"><i style="background:#d97757"></i>Claude</span><span>ChatGPT</span><span>Gemini</span><span>Agent</span></div>
+      <div class="msg"><strong>Assistant IA</strong><br>Prêt à analyser votre note ou à générer un QCM d'entraînement.</div>
+      <div class="input">Posez une question sur cette note…</div>
+    </div>
+  </div>
+
+  <div class="menu">
+    <div>Plan de la note <kbd>Ctrl+Maj+O</kbd></div>
+    <div>Ajouter aux favoris</div>
+    <div>Ouvrir côte à côte</div>
+    <div>Ouvrir dans le navigateur</div>
+    <hr>
+    <div>Colorer le code</div>
+    <div>Machine à écrire</div>
+    <div>Mode zen <kbd>Ctrl+Maj+Z</kbd></div>
+    <hr>
+    <div>Copier le lien</div>
+  </div>
+
+  <div class="pin" style="left:60px;top:590px"><b>1</b><span>Fil d'Ariane dossier / note : on sait où l'on est</span></div>
+  <div class="pin" style="left:330px;top:590px"><b>2</b><span>« Split » devient « Côte à côte »</span></div>
+  <div class="pin" style="left:330px;top:640px"><b>3</b><span>Un seul « Exporter » (Partager inclus), accent bleu ciel unique</span></div>
+  <div class="pin" style="left:1110px;top:380px"><b>4</b><span>Les 4 icônes IA quittent la barre latérale : onglets libellés ici</span></div>
+  <div class="pin" style="left:60px;top:700px"><b>5</b><span>Options secondaires (menu ouvert à droite) regroupées dans « ⋯ », raccourcis en français (Maj)</span></div>
+</div>
+</body>
+</html>

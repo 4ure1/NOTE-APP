@@ -33,6 +33,7 @@ import { imageFileToHtml } from '../utils/insertImage'
 import { registerInsertMenu, type InsertBarLayout } from '../utils/insertBar'
 import { notifyApiError } from '../utils/apiError'
 import NoteBlocksBrowser from './NoteBlocksBrowser'
+import { searchMathCatalog, type MathCatalogItem } from '../utils/mathCatalog'
 import type { Snippet } from '../types/snippets'
 
 interface InsertBarProps {
@@ -51,7 +52,17 @@ interface InsertBarProps {
   currentContent: string
 }
 
-type MenuId = 'text' | 'list' | 'table' | 'card' | 'code' | 'shapes' | 'icons' | 'all' | 'notes'
+type MenuId =
+  | 'text'
+  | 'list'
+  | 'table'
+  | 'card'
+  | 'code'
+  | 'shapes'
+  | 'icons'
+  | 'math'
+  | 'all'
+  | 'notes'
 
 const glyph = (body: string, size = 16): React.ReactNode => (
   <svg
@@ -80,6 +91,8 @@ const GLYPHS = {
   draw: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19zM14.5 6.5l3 3"/>',
   icons:
     '<circle cx="7" cy="7" r="3.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><path d="m7 13.5 3.8 7H3.2zM17 13.5v7M13.5 17h7"/>',
+  math: '<path d="M18 5H6l6 7-6 7h12"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   all: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M17 14v6M14 17h6"/>',
@@ -100,7 +113,7 @@ const CARD_PICS: Record<string, string> = {
   qcm: '<rect x="8" y="9" width="76" height="28" rx="3" fill="none" stroke="#555"/><circle cx="18" cy="18" r="3" fill="none" stroke="#999"/><circle cx="18" cy="28" r="3" fill="#57ab5a"/><path d="M26 18h40M26 28h30" stroke="#777" stroke-width="2"/>'
 }
 
-const TOOLS: Array<{ id: MenuId | 'canvas' | 'image' | 'draw'; label: string } | null> = [
+const TOOLS: Array<{ id: MenuId | 'canvas' | 'image' | 'draw' | 'chart'; label: string } | null> = [
   { id: 'text', label: 'Texte' },
   { id: 'list', label: 'Liste' },
   null,
@@ -113,6 +126,8 @@ const TOOLS: Array<{ id: MenuId | 'canvas' | 'image' | 'draw'; label: string } |
   { id: 'draw', label: 'Dessiner' },
   { id: 'image', label: 'Image' },
   { id: 'icons', label: 'Icône' },
+  { id: 'math', label: 'Maths' },
+  { id: 'chart', label: 'Graphique' },
   null,
   { id: 'all', label: 'Snippets' },
   { id: 'notes', label: 'Mes notes' }
@@ -139,6 +154,8 @@ export default function InsertBar({
   const [menuAt, setMenuAt] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
   const [query, setQuery] = useState('')
   const [tableSize, setTableSize] = useState<{ c: number; r: number } | null>(null)
+  const [customCols, setCustomCols] = useState('12')
+  const [customRows, setCustomRows] = useState('3')
   const [iconColor, setIconColor] = useState('')
   const [iconSize, setIconSize] = useState<IconSize>('l')
   const barRef = useRef<HTMLDivElement>(null)
@@ -379,6 +396,75 @@ export default function InsertBar({
           <b>{size ? `${size.c} × ${size.r}` : 'Colonnes × lignes'}</b>
           <span>Clic ou glisser</span>
         </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const c = Math.max(1, Math.min(30, parseInt(customCols, 10) || 1))
+            const r = Math.max(1, Math.min(60, parseInt(customRows, 10) || 1))
+            insert(tableItem(c, r))
+          }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '6px 8px 2px',
+            borderTop: '1px solid rgba(255,255,255,0.08)',
+            marginTop: 4
+          }}
+        >
+          <input
+            type="number"
+            min={1}
+            max={30}
+            value={customCols}
+            onChange={(e) => setCustomCols(e.target.value)}
+            aria-label="Nombre de colonnes"
+            title="Colonnes (1-30)"
+            style={{
+              width: 48,
+              padding: '3px 6px',
+              borderRadius: 5,
+              border: '1px solid rgba(255,255,255,0.16)',
+              background: '#111827',
+              color: '#e5e7eb',
+              fontSize: 12
+            }}
+          />
+          <span style={{ color: '#9ca3af', fontSize: 12 }}>×</span>
+          <input
+            type="number"
+            min={1}
+            max={60}
+            value={customRows}
+            onChange={(e) => setCustomRows(e.target.value)}
+            aria-label="Nombre de lignes"
+            title="Lignes (1-60)"
+            style={{
+              width: 48,
+              padding: '3px 6px',
+              borderRadius: 5,
+              border: '1px solid rgba(255,255,255,0.16)',
+              background: '#111827',
+              color: '#e5e7eb',
+              fontSize: 12
+            }}
+          />
+          <button
+            type="submit"
+            style={{
+              flex: 1,
+              padding: '4px 8px',
+              borderRadius: 5,
+              border: '1px solid #4fc1ff',
+              background: 'rgba(79,193,255,0.15)',
+              color: '#e5e7eb',
+              fontSize: 12,
+              cursor: 'pointer'
+            }}
+          >
+            Insérer
+          </button>
+        </form>
       </>
     )
   }
@@ -527,6 +613,47 @@ export default function InsertBar({
     ))
   }
 
+  const mathItem = (m: MathCatalogItem): InsertItem => ({
+    kind: 'math',
+    id: 'math-' + m.id,
+    label: m.name,
+    mathId: m.id,
+    tex: m.tex,
+    snippet: m.snippet
+  })
+
+  const mathCatalogView = (search: string): React.ReactNode => {
+    const found = searchMathCatalog(search)
+    if (!found.length) return <div className="ib-none">Aucun élément mathématique</div>
+    return (
+      <div className="ib-list">
+        {found.slice(0, 80).map((m) => (
+          <div
+            key={m.id}
+            className="ib-entry"
+            role="button"
+            tabIndex={0}
+            title={m.description}
+            {...itemProps(mathItem(m))}
+          >
+            <span
+              style={{
+                minWidth: 34,
+                textAlign: 'center',
+                fontFamily: 'Georgia, serif',
+                color: '#7dd3fc'
+              }}
+            >
+              {m.preview}
+            </span>
+            <span className="ib-name">{m.name}</span>
+            <em>{m.category}</em>
+          </div>
+        ))}
+      </div>
+    )
+  }
+
   const notesBrowser = (
     <NoteBlocksBrowser
       notes={notes}
@@ -560,6 +687,14 @@ export default function InsertBar({
         <>
           {searchField('Chercher une forme')}
           <div className="ib-long">{shapes(query)}</div>
+        </>
+      )
+    }
+    if (id === 'math') {
+      return (
+        <>
+          {searchField('Chercher : indice, puissance, ro, f fantaisie…')}
+          <div className="ib-long">{mathCatalogView(query)}</div>
         </>
       )
     }
@@ -675,6 +810,27 @@ export default function InsertBar({
             {icons(query)}
           </section>
           <section>
+            <h3>Maths</h3>
+            {mathCatalogView(query)}
+          </section>
+          <section>
+            <h3>Statistiques</h3>
+            <div
+              className="ib-entry"
+              role="button"
+              tabIndex={0}
+              onClick={() => window.dispatchEvent(new CustomEvent('nf-open-chart', { detail: {} }))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  window.dispatchEvent(new CustomEvent('nf-open-chart', { detail: {} }))
+                }
+              }}
+            >
+              {glyph(GLYPHS.chart)}
+              Graphique statistique…
+            </div>
+          </section>
+          <section>
             <h3>Mes notes</h3>
             {notesBrowser}
           </section>
@@ -745,6 +901,24 @@ export default function InsertBar({
               onClick={() => fileRef.current?.click()}
             >
               {glyph(GLYPHS.image)}
+              <span>{tool.label}</span>
+            </button>
+          )
+        }
+        if (id === 'chart') {
+          return (
+            <button
+              key={id}
+              type="button"
+              className="ib-tool"
+              title="Créer un graphique statistique"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => {
+                closeMenu()
+                window.dispatchEvent(new CustomEvent('nf-open-chart', { detail: {} }))
+              }}
+            >
+              {glyph(GLYPHS.chart)}
               <span>{tool.label}</span>
             </button>
           )

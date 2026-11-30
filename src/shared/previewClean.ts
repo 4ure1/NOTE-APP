@@ -49,6 +49,16 @@ export function cleanPreviewDocument(doc: Document, options: PreviewCleanOptions
   const clone = doc.documentElement.cloneNode(true) as HTMLElement
   marked.forEach((el) => el.removeAttribute(KEEP_SPACE))
 
+  // Éditeur mathématique encore ouvert au moment de la sauvegarde : on remet son TeX courant avant
+  // le retrait des helpers injectés
+  const mathEditors = clone.querySelectorAll('.nf-m-ed')
+  for (let i = 0; i < mathEditors.length; i++) {
+    const ed = mathEditors[i]
+    const tex = ed.getAttribute('data-nf-tex') || ''
+    if (tex) ed.replaceWith(ed.ownerDocument.createTextNode(tex))
+    else ed.remove()
+  }
+
   const helpers = clone.querySelectorAll(
     '#preview-snippet-menu, [data-injected-theme], [data-injected-preview-helpers], ' +
       'script[src*="mathjax"], style#mathjax-styles'
@@ -88,7 +98,11 @@ export function cleanPreviewDocument(doc: Document, options: PreviewCleanOptions
   for (let i = 0; i < editable.length; i++) editable[i].removeAttribute('contenteditable')
 
   const editingColors = clone.querySelectorAll('[data-nf-editing-color]')
-  for (let i = 0; i < editingColors.length; i++) editingColors[i].removeAttribute('data-nf-editing-color')
+  for (let i = 0; i < editingColors.length; i++)
+    editingColors[i].removeAttribute('data-nf-editing-color')
+
+  const chartEdits = clone.querySelectorAll('[data-nf-chart-edit]')
+  for (let i = 0; i < chartEdits.length; i++) chartEdits[i].removeAttribute('data-nf-chart-edit')
 
   // Champs d'un snippet en cours de saisie (snippetFields.ts) : on garde le texte saisi, jamais le
   // marqueur ; un champ resté vide disparaît. Les espaces de largeur nulle qui tiennent le curseur aussi.
@@ -377,7 +391,7 @@ export function cleanPreviewDocument(doc: Document, options: PreviewCleanOptions
   }
 
   if (!options.hadHtmlTag) {
-    return body ? body.innerHTML.trim() : clone.innerHTML.trim()
+    return (body ? body.innerHTML.trim() : clone.innerHTML.trim()).replace(/\u200B/g, '')
   }
 
   let doctype = ''
@@ -392,5 +406,5 @@ export function cleanPreviewDocument(doc: Document, options: PreviewCleanOptions
       doctype = '<!DOCTYPE html>\n'
     }
   }
-  return doctype + clone.outerHTML
+  return (doctype + clone.outerHTML).replace(/\u200B/g, '')
 }

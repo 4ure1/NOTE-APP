@@ -218,4 +218,10 @@ describe('sanitizeRemoteCombos (IPC vers le main)', () => {
     ])
     expect(sanitizeRemoteCombos(null)).toEqual([])
   })
+
+  it('Ctrl+G ouvre la palette mathématique sans conflit', () => {
+    expect(matchShortcut(DEFAULT_SHORTCUTS, key('g', { ctrl: true }))?.actionId).toBe(
+      'open-math-palette'
+    )
+  })
 })

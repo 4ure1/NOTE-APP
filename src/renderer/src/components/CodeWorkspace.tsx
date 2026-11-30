@@ -19,7 +19,14 @@ import {
 } from '../utils/appTheme'
 import { previewRefreshDelay } from '../utils/previewDelay'
 // MathJax local, en SVG : ce paquet n'a pas besoin de fichiers de polices à part (hors ligne)
-import mathJaxSource from 'mathjax/es5/tex-svg.js?raw'
+import mathJaxSource from 'mathjax/es5/tex-svg-full.js?raw'
+import { renderSingleTexToSvg } from '../utils/exportMath'
+import { createMathAst } from '../utils/mathAst'
+import { MATH_CATALOG, searchMathItems, type MathCatalogItem } from '../utils/mathCatalog'
+import { createMathEditor } from '../utils/mathEditor'
+import { MathPalette } from './MathPalette'
+import { ChartBuilderModal } from './ChartBuilderModal'
+import type { ChartSpec } from '../utils/statsChart'
 import { isCodePointerActive, isUserScrollIntent } from '../utils/scrollIntent'
 import { buildSnippetFragment } from '../utils/snippetFields'
 import { generateDynamicSnippets } from '../utils/dynamicSnippets'
@@ -201,7 +208,22 @@ export const prepareHtmlPreview = (
                   if (!box || !box.setAttribute || !item.start || !item.end) return;
                   box.setAttribute('data-nf-tex', (item.start.delim || '') + item.math + (item.end.delim || ''));
                   box.setAttribute('contenteditable', 'false');
+                  if (box.parentNode) {
+                    if (!box.previousSibling || box.previousSibling.nodeType !== 3) {
+                      box.parentNode.insertBefore(document.createTextNode('\\u200B'), box);
+                    }
+                    if (!box.nextSibling || box.nextSibling.nodeType !== 3) {
+                      box.parentNode.insertBefore(document.createTextNode('\\u200B'), box.nextSibling);
+                    }
+                  }
                 });
+                if (document.head && !document.getElementById('nf-mjx-select-style')) {
+                  var ms = document.createElement('style');
+                  ms.id = 'nf-mjx-select-style';
+                  ms.setAttribute('data-injected-preview-helpers', 'true');
+                  ms.textContent = 'mjx-container[data-nf-tex]{display:inline-block;vertical-align:middle;user-select:text;-webkit-user-select:text;cursor:pointer;}mjx-container[data-nf-tex]>svg{pointer-events:none;vertical-align:middle;}mjx-container[data-nf-tex].nf-mjx-sel{background:rgba(56,189,248,0.28)!important;outline:1.5px solid rgba(56,189,248,0.8);border-radius:3px;}';
+                  document.head.appendChild(ms);
+                }
               });
             }
           }
@@ -228,7 +250,7 @@ export const prepareHtmlPreview = (
       scope: s.scope || 'all',
       body: s.body
     }))
-  )
+  ).replace(/</g, '\\u003c')
 
   const hasHtmlTag = rawCode.toLowerCase().includes('<html')
   const hasDoctype = rawCode.toLowerCase().includes('<!doctype')
@@ -559,6 +581,10 @@ export const prepareHtmlPreview = (
         var codeLanguages = ${JSON.stringify(CODE_LANGUAGES)};
         // Collage riche nettoyé : src/shared/pasteSanitize.ts (fonction autonome)
         var sanitizePastedHtml = ${sanitizePastedHtml.toString()};
+        var createMathAst = ${createMathAst.toString()};
+        var mathCatalogData = ${JSON.stringify(MATH_CATALOG).replace(/</g, '\\u003c')};
+        var searchMathItems = ${searchMathItems.toString()};
+        var createMathEditor = ${createMathEditor.toString()};
         // Défilement voulu par l'utilisateur : source de src/shared/scrollIntent.ts (fonction autonome)
         var isUserScrollIntent = ${isUserScrollIntent.toString()};
         // Messages de l'app relus : source de src/shared/previewProtocol.ts (fonction autonome)
@@ -592,16 +618,32 @@ export const prepareHtmlPreview = (
         }
 
         var emitTimer = null;
-        function emitDocChange() {
-          clearTimeout(emitTimer);
-          emitTimer = setTimeout(function() {
-            var html = getCleanHtml();
-            __nfSend({
-              type: 'PREVIEW_DOC_MUTATED',
-              html: html
-            });
-          }, 180);
+        var lastPreviewTypeAt = 0;
+        function flushDocChange() {
+          if (emitTimer) {
+            clearTimeout(emitTimer);
+            emitTimer = null;
+          }
+          var html = getCleanHtml();
+          __nfSend({
+            type: 'PREVIEW_DOC_MUTATED',
+            html: html
+          });
         }
+        function emitDocChange() {
+          lastPreviewTypeAt = Date.now();
+          clearTimeout(emitTimer);
+          emitTimer = setTimeout(flushDocChange, 80);
+        }
+        window.addEventListener('blur', function() {
+          if (emitTimer) flushDocChange();
+        });
+        window.addEventListener('pagehide', function() {
+          if (emitTimer) flushDocChange();
+        });
+        document.addEventListener('visibilitychange', function() {
+          if (document.hidden && emitTimer) flushDocChange();
+        });
 
         var previewEditing = createPreviewEditing();
         // Historique propre à l'aperçu : l'annulation du navigateur ne suit pas les modifications faites
@@ -614,6 +656,7 @@ export const prepareHtmlPreview = (
           if (isLiveEditEnabled && !undoPaused) undoHistory.record(kind || 'edit', data);
         }
         window.addEventListener('keydown', function(e) {
+          if (e.target && e.target.closest && e.target.closest('.nf-m-ed, .nf-math-menu')) return;
           if (!isLiveEditEnabled || e.altKey || !(e.ctrlKey || e.metaKey)) {
             if (e.key && e.key.indexOf('Arrow') === 0) undoHistory.breakGroup();
             return;
@@ -636,13 +679,29 @@ export const prepareHtmlPreview = (
         function undoNow() {
           if (undoHistory.undo()) { inkTool.refresh(); emitDocChange(); }
         }
-        // Échap est d'abord pour le dessin et le choix d'une icône : l'app ne quitte pas le plein écran
-        var previewBusy = { ink: false, icons: false };
+        // Échap est d'abord pour le dessin, les icônes et l'éditeur math : l'app ne quitte pas le plein écran
+        var previewBusy = { ink: false, icons: false, math: false };
         function setPreviewBusy(key, on) {
           if (previewBusy[key] === on) return;
           previewBusy[key] = on;
-          __nfSend({ type: 'NF_BUSY', busy: previewBusy.ink || previewBusy.icons });
+          __nfSend({ type: 'NF_BUSY', busy: previewBusy.ink || previewBusy.icons || previewBusy.math });
         }
+        var pendingMathRenders = {};
+        var mathReqSeq = 0;
+        var mathEditor = createMathEditor(document, {
+          ast: createMathAst(),
+          catalog: mathCatalogData,
+          search: searchMathItems,
+          isEnabled: function() { return isLiveEditEnabled; },
+          beforeChange: function() { recordUndo('edit'); },
+          onChange: emitDocChange,
+          renderMath: function(tex, display, container) {
+            var id = 'm' + (++mathReqSeq);
+            pendingMathRenders[id] = container;
+            __nfSend({ type: 'NF_RENDER_MATH', id: id, tex: tex, display: !!display });
+          },
+          onState: function(busy) { setPreviewBusy('math', busy); }
+        });
         var iconPicker = createIconPicker(document, {
           icons: noteIcons, sizes: noteIconOptions.sizes, colors: noteIconOptions.colors,
           onState: function(open) { setPreviewBusy('icons', open); }
@@ -696,12 +755,24 @@ export const prepareHtmlPreview = (
         installFormatToolbar(document, {
           onChange: function() { updateEditingColorOutline(); emitDocChange(); },
           style: noteStyle,
+          math: {
+            onWrap: function(kind, text) { mathEditor.wrapSelection(kind, text); },
+            onOpenPalette: function(anchor) { mathEditor.openPalette(anchor); }
+          },
           beforeChange: function() { recordUndo('edit'); },
           isEnabled: function() { return isLiveEditEnabled; }
         });
         var tableTools = installTableTools(document, {
           icons: noteIconOptions,
           onAddIcon: function(target, x, y) { pickIconFor(target, x, y, ''); },
+          onCreateChart: function(table) {
+            var rows = Array.from(table.querySelectorAll('tr')).map(function(tr) {
+              return Array.from(tr.querySelectorAll('th, td')).map(function(c) { return (c.textContent || '').trim(); });
+            }).filter(function(r) { return r.length > 0; });
+            var dataRows = rows.length > 1 ? rows.slice(1) : rows;
+            var raw = dataRows.map(function(r) { return r.length >= 2 ? r[0] + '; ' + r[1] : r[0]; }).filter(Boolean).join('\\n');
+            __nfSend({ type: 'NF_OPEN_CHART', rawData: raw });
+          },
           style: noteStyle,
           onChange: emitDocChange,
           beforeChange: function() { recordUndo('edit'); },
@@ -735,6 +806,10 @@ export const prepareHtmlPreview = (
           preview: function(snip) { return buildSnippetFragment(document, snip.body, '', new Date(), snippetVariables).fragment; },
           insertSnippet: function(snip) { currentTriggerRange = null; insertSnippet(snip); },
           insertFragment: function(fragment) { previewEditing.insertFragment(document, fragment); },
+          insertMath: function(mathId) {
+            var found = mathCatalogData.filter(function(m) { return m.id === mathId; })[0];
+            if (found) mathEditor.openItem(found, '');
+          },
           quietly: function(run) { undoPaused = true; try { run(); } finally { undoPaused = false; } },
           drop: blockDrag,
           dropInCanvas: function(canvas, at, content) { canvasEditor.dropNode(canvas, at, content); },
@@ -1489,6 +1564,74 @@ export const prepareHtmlPreview = (
 
         // Navigation clavier pour les snippets, blocs de code, titres et protection des structures Obsidian
         window.addEventListener('keydown', function(e) {
+          if (e.target && e.target.closest && e.target.closest('.nf-m-ed, .nf-math-menu')) return;
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && isLiveEditEnabled) {
+            var aSel = window.getSelection();
+            if (aSel && aSel.rangeCount && aSel.isCollapsed) {
+              var ar = aSel.getRangeAt(0);
+              if (ar.startContainer && ar.startContainer.nodeType === 3 && ar.startContainer.nodeValue === '\\u200B') {
+                if (e.key === 'ArrowLeft' && ar.startOffset === 1) {
+                  ar.setStart(ar.startContainer, 0);
+                  ar.collapse(true);
+                  aSel.removeAllRanges();
+                  aSel.addRange(ar);
+                } else if (e.key === 'ArrowRight' && ar.startOffset === 0) {
+                  ar.setStart(ar.startContainer, 1);
+                  ar.collapse(true);
+                  aSel.removeAllRanges();
+                  aSel.addRange(ar);
+                }
+              }
+            }
+          }
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !mathEditor.isEditing() && !mathEditor.isPaletteOpen()) {
+            var sSel = window.getSelection();
+            if (sSel && sSel.rangeCount && sSel.focusNode) {
+              var fn = sSel.focusNode;
+              var fo = sSel.focusOffset;
+              var findAdjMjx = function(node, offset, dir) {
+                if (node.nodeType === 3) {
+                  var txt = node.nodeValue || '';
+                  if (dir === 'next' && txt.slice(offset).replace(/\\u200B/g, '').length === 0) {
+                    var nx = node.nextSibling;
+                    while (nx && nx.nodeType === 3 && (nx.nodeValue || '').replace(/\\u200B/g, '') === '') nx = nx.nextSibling;
+                    if (nx && nx.nodeType === 1 && nx.nodeName.toUpperCase() === 'MJX-CONTAINER' && nx.hasAttribute('data-nf-tex')) return nx;
+                  }
+                  if (dir === 'prev' && txt.slice(0, offset).replace(/\\u200B/g, '').length === 0) {
+                    var pv = node.previousSibling;
+                    while (pv && pv.nodeType === 3 && (pv.nodeValue || '').replace(/\\u200B/g, '') === '') pv = pv.previousSibling;
+                    if (pv && pv.nodeType === 1 && pv.nodeName.toUpperCase() === 'MJX-CONTAINER' && pv.hasAttribute('data-nf-tex')) return pv;
+                  }
+                } else if (node.nodeType === 1) {
+                  var ch = dir === 'next' ? node.childNodes[offset] : node.childNodes[offset - 1];
+                  while (ch && ch.nodeType === 3 && (ch.nodeValue || '').replace(/\\u200B/g, '') === '') {
+                    ch = dir === 'next' ? ch.nextSibling : ch.previousSibling;
+                  }
+                  if (ch && ch.nodeType === 1 && ch.nodeName.toUpperCase() === 'MJX-CONTAINER' && ch.hasAttribute('data-nf-tex')) return ch;
+                }
+                return null;
+              };
+              var adjM = findAdjMjx(fn, fo, e.key === 'ArrowRight' ? 'next' : 'prev');
+              if (adjM && adjM.parentNode) {
+                e.preventDefault();
+                e.stopPropagation();
+                var pIdx = Array.prototype.indexOf.call(adjM.parentNode.childNodes, adjM);
+                var targetOffset = e.key === 'ArrowRight' ? pIdx + 1 : pIdx;
+                if (sSel.extend) {
+                  sSel.extend(adjM.parentNode, targetOffset);
+                } else {
+                  var nr = document.createRange();
+                  nr.setStart(sSel.anchorNode, sSel.anchorOffset);
+                  if (e.key === 'ArrowRight') nr.setEnd(adjM.parentNode, targetOffset);
+                  else nr.setStart(adjM.parentNode, targetOffset);
+                  sSel.removeAllRanges();
+                  sSel.addRange(nr);
+                }
+                syncSelectedMathHighlight();
+                return;
+              }
+            }
+          }
           if (snippetMenuEl && snippetMenuEl.style.display !== 'none') {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
@@ -2052,6 +2195,7 @@ export const prepareHtmlPreview = (
         var styledBeforeEdit = null;
         document.addEventListener('beforeinput', function(e) {
           if (!isLiveEditEnabled) return;
+          if (e.target && e.target.closest && e.target.closest('.nf-m-ed, .nf-math-menu')) return;
           var type = e.inputType || '';
           if (type !== 'historyUndo' && type !== 'historyRedo') {
             recordUndo(type === 'insertText' ? 'typing' : type.indexOf('delete') === 0 ? 'deleting' : 'edit', e.data || '');
@@ -2063,6 +2207,52 @@ export const prepareHtmlPreview = (
           }
           // Retour arrière entre ( et ) : la fermante part aussi (src/shared/autoPairs.ts)
           pendingPair = '';
+          if (type === 'deleteContentBackward' || type === 'deleteContentForward') {
+            var dSel = window.getSelection();
+            if (dSel && dSel.rangeCount && dSel.isCollapsed) {
+              var dr = dSel.getRangeAt(0);
+              var cur = dr.startContainer;
+              var adjMjx = null;
+              if (cur && cur.nodeType === 3) {
+                var cleanVal = (cur.nodeValue || '').replace(/\\u200B/g, '');
+                if (!cleanVal) {
+                  var cand = type === 'deleteContentBackward' ? cur.previousSibling : cur.nextSibling;
+                  if (cand && cand.nodeName && cand.nodeName.toUpperCase() === 'MJX-CONTAINER') adjMjx = cand;
+                } else if (type === 'deleteContentBackward' && dr.startOffset === 0) {
+                  var pCand = cur.previousSibling;
+                  if (pCand && pCand.nodeName && pCand.nodeName.toUpperCase() === 'MJX-CONTAINER') adjMjx = pCand;
+                } else if (type === 'deleteContentForward' && dr.startOffset >= (cur.nodeValue || '').length) {
+                  var nCand = cur.nextSibling;
+                  if (nCand && nCand.nodeName && nCand.nodeName.toUpperCase() === 'MJX-CONTAINER') adjMjx = nCand;
+                }
+              } else if (cur && cur.nodeType === 1) {
+                var childCand = cur.childNodes[type === 'deleteContentBackward' ? dr.startOffset - 1 : dr.startOffset];
+                if (childCand && childCand.nodeType === 3 && !(childCand.nodeValue || '').replace(/\\u200B/g, '')) {
+                  childCand = type === 'deleteContentBackward' ? childCand.previousSibling : childCand.nextSibling;
+                }
+                if (childCand && childCand.nodeName && childCand.nodeName.toUpperCase() === 'MJX-CONTAINER') adjMjx = childCand;
+              }
+              if (adjMjx && adjMjx.parentNode) {
+                e.preventDefault();
+                var par = adjMjx.parentNode;
+                var nextS = adjMjx.nextSibling;
+                var prevS = adjMjx.previousSibling;
+                if (nextS && nextS.nodeType === 3 && !(nextS.nodeValue || '').replace(/\\u200B/g, '')) nextS.parentNode.removeChild(nextS);
+                if (prevS && prevS.nodeType === 3 && !(prevS.nodeValue || '').replace(/\\u200B/g, '') && prevS !== cur) prevS.parentNode.removeChild(prevS);
+                var afterCaret = docCreateCaretTarget(par, adjMjx);
+                par.removeChild(adjMjx);
+                if (afterCaret) {
+                  var nr = document.createRange();
+                  nr.setStart(afterCaret.node, afterCaret.offset);
+                  nr.collapse(true);
+                  dSel.removeAllRanges();
+                  dSel.addRange(nr);
+                }
+                emitDocChange();
+                return;
+              }
+            }
+          }
           if (type === 'deleteContentBackward' && previewInsert.deleteIcon()) {
             e.preventDefault();
             emitDocChange();
@@ -2144,6 +2334,177 @@ export const prepareHtmlPreview = (
           checkForHtmlTagTransform();
         }, true);
 
+        function docCreateCaretTarget(par, beforeEl) {
+          var prev = beforeEl ? beforeEl.previousSibling : null;
+          if (prev && prev.nodeType === 3) return { node: prev, offset: (prev.nodeValue || '').length };
+          var next = beforeEl ? beforeEl.nextSibling : null;
+          if (next && next.nodeType === 3) return { node: next, offset: 0 };
+          var idx = Array.prototype.indexOf.call(par.childNodes, beforeEl);
+          return { node: par, offset: Math.max(0, idx) };
+        }
+
+        function refreshPastedMath() {
+          var list = document.querySelectorAll('mjx-container[data-nf-tex]');
+          for (var i = 0; i < list.length; i++) {
+            var el = list[i];
+            if (!el.querySelector('svg')) {
+              var raw = (el.getAttribute('data-nf-tex') || '').trim();
+              if (!raw) continue;
+              var isDisp = raw.indexOf('$$') === 0 || el.getAttribute('display') === 'true';
+              var inner = raw.replace(/^\\$\\$|\\$\\$$/g, '').replace(/^\\$|\\$$/g, '');
+              var id = 'm' + (++mathReqSeq);
+              pendingMathRenders[id] = el;
+              __nfSend({ type: 'NF_RENDER_MATH', id: id, tex: inner, display: isDisp });
+            }
+            if (!el.previousSibling || el.previousSibling.nodeType !== 3) {
+              el.parentNode && el.parentNode.insertBefore(document.createTextNode('\\u200B'), el);
+            }
+            if (!el.nextSibling || el.nextSibling.nodeType !== 3) {
+              el.parentNode && el.parentNode.insertBefore(document.createTextNode('\\u200B'), el.nextSibling);
+            }
+          }
+        }
+
+        function syncSelectedMathHighlight() {
+          var allMjx = document.querySelectorAll('mjx-container[data-nf-tex]');
+          var sel = window.getSelection();
+          var hasSel = !!(sel && sel.rangeCount && !sel.isCollapsed && !mathEditor.isEditing());
+          for (var i = 0; i < allMjx.length; i++) {
+            var el = allMjx[i];
+            var selected = false;
+            if (hasSel && sel.containsNode) {
+              try {
+                selected = sel.containsNode(el, true);
+              } catch (_err) {
+                selected = false;
+              }
+            }
+            if (selected) el.classList.add('nf-mjx-sel');
+            else el.classList.remove('nf-mjx-sel');
+          }
+        }
+
+        // Sélection à la souris sur/à travers les formules mathématiques (Chromium ne démarre pas
+        // de sélection texte sur un <mjx-container contenteditable="false"> sans nœuds texte).
+        var mathDrag = null;
+        function pointToBoundary(x, y, dir) {
+          var el = document.elementFromPoint(x, y);
+          var mjx = el && el.closest ? el.closest('mjx-container[data-nf-tex]') : null;
+          if (mjx && mjx.parentNode) {
+            var idx = Array.prototype.indexOf.call(mjx.parentNode.childNodes, mjx);
+            var rect = mjx.getBoundingClientRect();
+            var after = dir ? dir === 'right' : x >= rect.left + rect.width / 2;
+            return { node: mjx.parentNode, offset: after ? idx + 1 : idx };
+          }
+          if (document.caretRangeFromPoint) {
+            var cr = document.caretRangeFromPoint(x, y);
+            if (cr) return { node: cr.startContainer, offset: cr.startOffset };
+          }
+          return null;
+        }
+        document.addEventListener('mousedown', function(e) {
+          if (e.button !== 0 || mathEditor.isEditing() || mathEditor.isPaletteOpen()) return;
+          var t = e.target;
+          if (!t || !t.closest) return;
+          if (t.closest('.nf-math-menu, .nf-m-ed, #preview-snippet-menu, .nf-fmt, .canvas, figure.nf-chart')) return;
+          var mjx = t.closest('mjx-container[data-nf-tex]');
+          mathDrag = {
+            startX: e.clientX,
+            startY: e.clientY,
+            startMjx: mjx,
+            dragging: false
+          };
+        }, true);
+        document.addEventListener('mousemove', function(e) {
+          if (!mathDrag || !(e.buttons & 1)) {
+            mathDrag = null;
+            return;
+          }
+          var dx = e.clientX - mathDrag.startX;
+          var dy = e.clientY - mathDrag.startY;
+          if (!mathDrag.dragging && Math.abs(dx) <= 4 && Math.abs(dy) <= 4) return;
+          var sel = window.getSelection();
+          if (!sel) return;
+          if (!mathDrag.dragging && mathDrag.startMjx && mathDrag.startMjx.parentNode) {
+            mathDrag.dragging = true;
+            var par = mathDrag.startMjx.parentNode;
+            var idx = Array.prototype.indexOf.call(par.childNodes, mathDrag.startMjx);
+            var movingLeft = dx < 0 || (Math.abs(dx) <= 2 && dy < 0);
+            var ar = document.createRange();
+            ar.setStart(par, movingLeft ? idx + 1 : idx);
+            ar.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(ar);
+          }
+          var overMjx = document.elementFromPoint(e.clientX, e.clientY);
+          var targetMjx = overMjx && overMjx.closest ? overMjx.closest('mjx-container[data-nf-tex]') : null;
+          if (mathDrag.dragging || targetMjx) {
+            if (!sel.rangeCount || !sel.anchorNode) return;
+            var dir = dx < 0 ? 'left' : 'right';
+            var pt = pointToBoundary(e.clientX, e.clientY, targetMjx ? dir : null);
+            if (pt && sel.extend) {
+              try {
+                sel.extend(pt.node, pt.offset);
+                syncSelectedMathHighlight();
+              } catch (_err) {}
+            }
+          }
+        }, true);
+        document.addEventListener('mouseup', function() {
+          if (mathDrag && mathDrag.dragging) {
+            syncSelectedMathHighlight();
+          }
+          mathDrag = null;
+        }, true);
+
+        function copyMathSelection(e, isCut) {
+          if (mathEditor.copySelection(e, isCut)) return;
+          var sel = window.getSelection();
+          if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+          var r = sel.getRangeAt(0);
+          var ancEl = r.commonAncestorContainer.nodeType === 1
+            ? r.commonAncestorContainer
+            : r.commonAncestorContainer.parentElement;
+          var singleMjx = ancEl && ancEl.closest ? ancEl.closest('mjx-container[data-nf-tex]') : null;
+          var htmlDiv = document.createElement('div');
+          var plainDiv = document.createElement('div');
+          if (singleMjx) {
+            var cloneSingle = singleMjx.cloneNode(true);
+            cloneSingle.classList.remove('nf-mjx-sel');
+            htmlDiv.appendChild(cloneSingle);
+            plainDiv.textContent = singleMjx.getAttribute('data-nf-tex') || '';
+          } else {
+            var frag = r.cloneContents();
+            var mjxList = frag.querySelectorAll ? frag.querySelectorAll('mjx-container[data-nf-tex]') : [];
+            if (!mjxList || !mjxList.length) return;
+            htmlDiv.appendChild(frag.cloneNode(true));
+            var hMjx = htmlDiv.querySelectorAll('mjx-container.nf-mjx-sel');
+            for (var h = 0; h < hMjx.length; h++) hMjx[h].classList.remove('nf-mjx-sel');
+            plainDiv.appendChild(frag);
+            var pMjx = plainDiv.querySelectorAll('mjx-container[data-nf-tex]');
+            for (var i = 0; i < pMjx.length; i++) {
+              var tex = pMjx[i].getAttribute('data-nf-tex') || '';
+              pMjx[i].replaceWith(document.createTextNode(tex));
+            }
+          }
+          var plain = (plainDiv.textContent || '').replace(/\\u200B/g, '');
+          if (e.clipboardData) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.clipboardData.setData('text/html', htmlDiv.innerHTML);
+            e.clipboardData.setData('text/plain', plain);
+            if (isCut && isLiveEditEnabled) {
+              recordUndo('deleting');
+              if (singleMjx) singleMjx.remove();
+              else r.deleteContents();
+              syncSelectedMathHighlight();
+              emitDocChange();
+            }
+          }
+        }
+        document.addEventListener('copy', function(e) { copyMathSelection(e, false); }, true);
+        document.addEventListener('cut', function(e) { copyMathSelection(e, true); }, true);
+
         document.addEventListener('paste', function(e) {
           if (!isLiveEditEnabled) return;
           recordUndo('edit');
@@ -2151,6 +2512,16 @@ export const prepareHtmlPreview = (
           // Sans texte brut, il peut rester du HTML (image copiée d'une page) : nettoyé plus bas
           if (!text && !(e.clipboardData && e.clipboardData.getData('text/html'))) return;
           text = text || '';
+          // Collage dans l'éditeur visuel de formules : parse le TeX collé en sous-éléments éditables
+          if (mathEditor.isEditing()) {
+            var clipHtml = e.clipboardData ? e.clipboardData.getData('text/html') : '';
+            if (mathEditor.pasteContent(clipHtml, text)) {
+              e.preventDefault();
+              e.stopPropagation();
+              emitDocChange();
+              return;
+            }
+          }
           // Collage dans un champ de snippet : texte brut, dans le champ. Le collage du navigateur
           // supprimait le champ (et sa balise colorée) avant de coller à côté.
           if (snippetSession && text && pasteIntoField(text)) {
@@ -2180,10 +2551,11 @@ export const prepareHtmlPreview = (
             : null;
           if (richHtml && !(pasteAnchor && pasteAnchor.closest && pasteAnchor.closest('pre, code'))) {
             var cleaned = sanitizePastedHtml(document, richHtml);
-            if ((cleaned.textContent || '').trim() || cleaned.querySelector('img, hr, table, svg')) {
+            if ((cleaned.textContent || '').trim() || cleaned.querySelector('img, hr, table, svg, mjx-container')) {
               e.preventDefault();
               e.stopPropagation();
               previewEditing.insertFragment(document, cleaned);
+              refreshPastedMath();
               emitDocChange();
               return;
             }
@@ -2205,6 +2577,7 @@ export const prepareHtmlPreview = (
         }, true);
 
         document.addEventListener('selectionchange', function() {
+          syncSelectedMathHighlight();
           if (snippetMenuEl && snippetMenuEl.style.display !== 'none') {
             checkForSnippetTrigger();
           }
@@ -2247,6 +2620,19 @@ export const prepareHtmlPreview = (
           }
         });
 
+        // Interception des clics sur les graphiques stats pour les réouvrir et modifier
+        var chartEditSeq = 0;
+        document.addEventListener('click', function(e) {
+          if (!isLiveEditEnabled) return;
+          var fig = e.target && e.target.closest ? e.target.closest('figure.nf-chart[data-nf-chart]') : null;
+          if (!fig) return;
+          e.preventDefault();
+          e.stopPropagation();
+          var id = fig.getAttribute('data-nf-chart-edit') || ('ch' + (++chartEditSeq));
+          fig.setAttribute('data-nf-chart-edit', id);
+          __nfSend({ type: 'NF_OPEN_CHART', chartSpec: fig.getAttribute('data-nf-chart') || '', editId: id });
+        }, true);
+
         // Interception des clics sur les liens vers un document PDF (ex: cours.pdf#page=12)
         document.addEventListener('click', function(e) {
           var a = e.target && e.target.closest ? e.target.closest('a') : null;
@@ -2277,6 +2663,81 @@ export const prepareHtmlPreview = (
 
         // Un clic dans un espace vide (marge, entre deux blocs) ne crée plus de ligne : il en ajoutait
         // sans raison et cassait les sélections commencées dans la marge.
+        // En revanche, un double-clic dans un espace vide ajoute une ligne (<p><br></p>) ou un espace
+        // selon la situation (entre/sous des blocs vs à droite d'une ligne).
+        document.addEventListener('dblclick', function(e) {
+          if (!isLiveEditEnabled || e.button !== 0) return;
+          var target = e.target;
+          if (!target || !document.body) return;
+          if (target.closest && target.closest('[data-injected-preview-helpers], .canvas, table, pre, figure, svg, a, button, input, textarea, select, mjx-container')) return;
+
+          var isRootSpace = (target === document.body || target === document.documentElement);
+          var block = !isRootSpace && target.closest ? target.closest('p, div, h1, h2, h3, h4, h5, h6, li, blockquote, section') : null;
+
+          // Double-clic sur une ligne de texte existante : vérifier si le clic est vraiment dans le vide horizontal à droite
+          if (!isRootSpace && block && document.body.contains(block)) {
+            var blockText = (block.textContent || '').replace(/\\u200B/g, '').trim();
+            if (blockText.length > 0) {
+              var r = document.createRange();
+              r.selectNodeContents(block);
+              var rects = r.getClientRects();
+              var maxRight = 0;
+              var maxBottom = 0;
+              for (var i = 0; i < rects.length; i++) {
+                if (rects[i].width > 0) {
+                  if (rects[i].right > maxRight) maxRight = rects[i].right;
+                  if (rects[i].bottom > maxBottom) maxBottom = rects[i].bottom;
+                }
+              }
+              if (e.clientY <= maxBottom + 4 && e.clientX <= maxRight + 10) {
+                // Double-clic sur un mot : laisser la sélection de mot normale
+                return;
+              }
+              if (e.clientY <= maxBottom + 4 && e.clientX > maxRight + 10) {
+                // Espace vide à droite d'une ligne : ajouter un espace en fin de bloc
+                e.preventDefault();
+                recordUndo('edit');
+                var sp = document.createTextNode('\u00A0');
+                block.appendChild(sp);
+                var cr = document.createRange();
+                cr.setStart(sp, 1);
+                cr.collapse(true);
+                setCaret(cr);
+                emitDocChange();
+                return;
+              }
+            }
+          }
+
+          // Double-clic dans le vide vertical (entre deux blocs, sous la note, ou sur un bloc vide) : nouvelle ligne
+          e.preventDefault();
+          recordUndo('edit');
+          var newP = document.createElement('p');
+          newP.innerHTML = '<br>';
+          if (!isRootSpace && block && block.parentNode && document.body.contains(block)) {
+            block.parentNode.insertBefore(newP, block.nextSibling);
+          } else {
+            var children = document.body.children;
+            var insertBeforeEl = null;
+            for (var c = 0; c < children.length; c++) {
+              var ch = children[c];
+              if (ch.hasAttribute('data-injected-preview-helpers') || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') continue;
+              var rect = ch.getBoundingClientRect();
+              if (rect.top > e.clientY) {
+                insertBeforeEl = ch;
+                break;
+              }
+            }
+            if (insertBeforeEl) document.body.insertBefore(newP, insertBeforeEl);
+            else document.body.appendChild(newP);
+          }
+          if (document.body.focus) document.body.focus({ preventScroll: true });
+          var nr = document.createRange();
+          nr.setStart(newP, 0);
+          nr.collapse(true);
+          setCaret(nr);
+          emitDocChange();
+        });
 
         function getScrollInfo() {
           var scrollY = window.scrollY || (document.documentElement ? document.documentElement.scrollTop : 0) || (document.body ? document.body.scrollTop : 0);
@@ -2312,35 +2773,44 @@ export const prepareHtmlPreview = (
         }
 
         // Échap et raccourcis de l'app tapés dans l'aperçu : transmis à la fenêtre
+        function handleEscapeInPreview() {
+          if (snippetMenuEl && snippetMenuEl.style.display !== 'none') {
+            closeSnippetMenu();
+            return true;
+          }
+          if (snippetSession) {
+            endSnippetSession(sessionEndsAfterInline(), true);
+            return true;
+          }
+          if (mathEditor && (mathEditor.isPaletteOpen() || mathEditor.isEditing())) {
+            if (mathEditor.isPaletteOpen()) mathEditor.closePalette();
+            else mathEditor.commit();
+            if (emitTimer) flushDocChange();
+            return true;
+          }
+          if (emitTimer) flushDocChange();
+          var info = getScrollInfo();
+          __nfSend({
+            type: 'HTML_EXIT_FULLSCREEN',
+            scrollY: info.scrollY,
+            ratio: info.ratio
+          });
+          return false;
+        }
+
         function handleKey(e) {
           if (e.key === 'Escape' || e.keyCode === 27) {
-            if (snippetMenuEl && snippetMenuEl.style.display !== 'none') {
-              e.preventDefault();
-              e.stopPropagation();
-              closeSnippetMenu();
-              return;
-            }
-            // Échap termine d'abord la saisie d'un snippet, sans quitter le plein écran
-            if (snippetSession) {
-              e.preventDefault();
-              e.stopPropagation();
-              endSnippetSession(sessionEndsAfterInline(), true);
-              return;
-            }
             e.preventDefault();
             e.stopPropagation();
-            var info = getScrollInfo();
-            __nfSend({
-              type: 'HTML_EXIT_FULLSCREEN',
-              scrollY: info.scrollY,
-              ratio: info.ratio
-            });
+            handleEscapeInPreview();
+            return;
           }
           // Raccourcis de l'app (registre src/shared/shortcuts.ts, reçu par SET_SHORTCUTS) : renvoyés à la fenêtre
           var nfCombo = matchNfShortcut(e);
           if (nfCombo) {
             e.preventDefault();
             e.stopPropagation();
+            if (emitTimer) flushDocChange();
             if (nfCombo.actionId === 'toggle-fullscreen') {
               var info = getScrollInfo();
               __nfSend({
@@ -2354,7 +2824,6 @@ export const prepareHtmlPreview = (
           }
         }
         window.addEventListener('keydown', handleKey, true);
-        document.addEventListener('keydown', handleKey, true);
 
         // Zoom via Ctrl + Wheel / pincement de trackpad à l'intérieur du document
         window.addEventListener('wheel', function(e) {
@@ -2471,6 +2940,7 @@ export const prepareHtmlPreview = (
           var event = { data: appMessage };
 
           if (event.data.type === 'SYNC_SCROLL_FROM_CODE') {
+            if (Date.now() - lastPreviewTypeAt < 1200) return;
             stopRestore();
             isCodeScrolling = true;
             clearTimeout(codeScrollTimer);
@@ -2551,6 +3021,29 @@ export const prepareHtmlPreview = (
             canvasEditor.shapeSaved(event.data.done === true);
           } else if (event.data.type === 'NF_CODE_TOKENS') {
             codeColors.receive(event.data.blocks);
+          } else if (event.data.type === 'NF_OPEN_MATH') {
+            mathEditor.openPalette();
+          } else if (event.data.type === 'NF_ESCAPE_PRESSED') {
+            handleEscapeInPreview();
+          } else if (event.data.type === 'NF_MATH_SVG') {
+            var mathTarget = pendingMathRenders[event.data.id];
+            delete pendingMathRenders[event.data.id];
+            if (mathTarget && mathTarget.isConnected && event.data.svg) {
+              mathTarget.innerHTML = event.data.svg;
+            }
+          } else if (event.data.type === 'NF_INSERT_CHART') {
+            recordUndo('edit');
+            var tplChart = document.createElement('template');
+            tplChart.innerHTML = event.data.html;
+            var existingChart = event.data.editId
+              ? document.querySelector('[data-nf-chart-edit="' + event.data.editId + '"]')
+              : null;
+            if (existingChart && tplChart.content.firstElementChild) {
+              existingChart.replaceWith(tplChart.content.firstElementChild);
+            } else {
+              previewEditing.insertFragment(document, tplChart.content);
+            }
+            emitDocChange();
           } else if (event.data.type === 'SET_SHORTCUTS') {
             nfShortcuts = Array.isArray(event.data.combos) ? event.data.combos : [];
           } else if (event.data.type === 'SET_PREVIEW_THEME') {
@@ -2701,14 +3194,21 @@ export const prepareHtmlPreview = (
     htmlWithBodyEditable = `<body contenteditable="${isEditable ? 'true' : 'false'}" spellcheck="false">${htmlWithBodyEditable}</body>`
   }
 
-  let withBundle = enhancementBundle + htmlWithBodyEditable
+  const shim = previewShim(issuePreviewToken())
   if (htmlWithBodyEditable.includes('</head>')) {
-    withBundle = htmlWithBodyEditable.replace('</head>', () => enhancementBundle + '</head>')
-  } else if (htmlWithBodyEditable.includes('<head>')) {
-    withBundle = htmlWithBodyEditable.replace('<head>', () => '<head>' + enhancementBundle)
+    return insertAtDocumentStart(
+      htmlWithBodyEditable.replace('</head>', () => enhancementBundle + '</head>'),
+      shim
+    )
   }
-  // Stockage en mémoire posé avant tout script de la note (aperçu isolé : le vrai lève une erreur)
-  return insertAtDocumentStart(withBundle, previewShim(issuePreviewToken()))
+  if (htmlWithBodyEditable.includes('<head>')) {
+    return insertAtDocumentStart(
+      htmlWithBodyEditable.replace('<head>', () => '<head>' + enhancementBundle),
+      shim
+    )
+  }
+  // Note sans <head> (fragment brut) : le shim va tout devant, jamais dans enhancementBundle
+  return shim + enhancementBundle + htmlWithBodyEditable
 }
 
 export default function CodeWorkspace({
@@ -2737,6 +3237,48 @@ export default function CodeWorkspace({
   const [isDraggingSplit, setIsDraggingSplit] = useState(false)
   const [previewKey] = useState(0)
   const [internalFullscreen, setInternalFullscreen] = useState(false)
+  const [isMathPaletteOpen, setIsMathPaletteOpen] = useState(false)
+  const [chartModal, setChartModal] = useState<{
+    open: boolean
+    initialSpec?: Partial<ChartSpec> | null
+    editId?: string
+  }>({ open: false })
+
+  useEffect(() => {
+    const onOpenChart = (): void => {
+      setChartModal({ open: true, initialSpec: null })
+    }
+    window.addEventListener('nf-open-chart', onOpenChart)
+    return () => window.removeEventListener('nf-open-chart', onOpenChart)
+  }, [])
+
+  useEffect(() => {
+    const onOpenMath = (): void => {
+      if (editorModeRef.current === 'edit' || (editorModeRef.current === 'live' && editorRef.current?.hasTextFocus())) {
+        setIsMathPaletteOpen(true)
+      } else {
+        iframeRef.current?.contentWindow?.postMessage({ type: 'NF_OPEN_MATH' }, '*')
+      }
+    }
+    window.addEventListener('nf-open-math', onOpenMath)
+    return () => window.removeEventListener('nf-open-math', onOpenMath)
+  }, [])
+
+  const insertMathInMonaco = (item: MathCatalogItem): void => {
+    setIsMathPaletteOpen(false)
+    const editor = editorRef.current
+    if (!editor) return
+    const body = item.display
+      ? `$$\n${item.snippet}\n$$`
+      : item.snippet.includes('$1')
+        ? `$${item.snippet}$`
+        : `$${item.tex.replace(/[\\$}]/g, '\\$&')}$`
+    editor.focus()
+    const controller = editor.getContribution('snippetController2') as
+      | (monaco.editor.IEditorContribution & { insert: (template: string) => void })
+      | null
+    controller?.insert(body)
+  }
 
   // Références de contrôle du modèle Monaco pour éviter toute perte de frappe
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
@@ -2919,6 +3461,9 @@ export default function CodeWorkspace({
   // Le délai est plafonné depuis la première frappe non affichée : une frappe continue s'affiche
   // quand même. En revenant du mode Code seul, l'aperçu est mis à jour tout de suite.
   useEffect(() => {
+    if (editorMode === 'preview') {
+      editorRef.current = null
+    }
     if (editorMode === 'edit') {
       wasCodeOnlyRef.current = true
       // L'iframe est retirée en mode Code seul : en revenant, elle est neuve et doit recevoir le
@@ -2926,6 +3471,9 @@ export default function CodeWorkspace({
       lastMemoizedSrcDocRef.current = ''
       lastEmittedPreviewHtmlRef.current = ''
       lastPreviewMutationTimeRef.current = 0
+      return
+    }
+    if (!wasCodeOnlyRef.current && lastEmittedPreviewHtmlRef.current && value === lastEmittedPreviewHtmlRef.current) {
       return
     }
     const now = Date.now()
@@ -3127,6 +3675,25 @@ export default function CodeWorkspace({
           const activeKey = message.id || (message.line ? String(message.line) : null)
           if (activeKey) onActiveHeadingChange(activeKey)
         }
+      } else if (message.type === 'NF_RENDER_MATH') {
+        void renderSingleTexToSvg(message.tex, message.display).then((svg) => {
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: 'NF_MATH_SVG', id: message.id, svg },
+            '*'
+          )
+        })
+      } else if (message.type === 'NF_OPEN_CHART') {
+        let parsedSpec: Partial<ChartSpec> | null = null
+        if (message.chartSpec) {
+          try {
+            parsedSpec = JSON.parse(message.chartSpec) as Partial<ChartSpec>
+          } catch {
+            parsedSpec = null
+          }
+        } else if (message.rawData !== undefined) {
+          parsedSpec = { rawData: message.rawData }
+        }
+        setChartModal({ open: true, initialSpec: parsedSpec, editId: message.editId })
       }
     }
     window.addEventListener('message', handleMessage)
@@ -3359,6 +3926,10 @@ export default function CodeWorkspace({
       const snippet = findInsertSnippet(item.prefix, snippets)
       if (!snippet) return false
       body = resolveNotesThemeVariable(getSnippetBodyText(snippet.body), currentFilePath)
+    } else if (item.kind === 'math') {
+      body = item.snippet.includes('$1')
+        ? `$${item.snippet}$`
+        : `$${item.tex.replace(/[\\$}]/g, '\\$&')}$`
     } else {
       // Texte littéral : les signes propres aux snippets de Monaco sont échappés
       body = item.html.replace(/[\\$}]/g, '\\$&')
@@ -3427,7 +3998,14 @@ export default function CodeWorkspace({
               onMount={(editor) => {
                 editorRef.current = editor
                 if (editor.getValue() !== value) {
-                  editor.setValue(value)
+                  isSyncingToMonacoRef.current = true
+                  try {
+                    editor.setValue(value)
+                  } finally {
+                    setTimeout(() => {
+                      isSyncingToMonacoRef.current = false
+                    }, 60)
+                  }
                 }
                 try {
                   const savedScroll = localStorage.getItem('monaco_scroll_' + currentFilePath)
@@ -3448,7 +4026,7 @@ export default function CodeWorkspace({
                   }
 
                   if (editorModeRef.current !== 'live') return
-                  if (isScrollingFromPreviewRef.current) return
+                  if (isScrollingFromPreviewRef.current || isSyncingToMonacoRef.current) return
 
                   isScrollingFromCodeRef.current = true
                   if (codeScrollTimeoutRef.current) clearTimeout(codeScrollTimeoutRef.current)
@@ -3680,6 +4258,34 @@ export default function CodeWorkspace({
         </div>
       )}
     </div>
+    <MathPalette
+      isOpen={isMathPaletteOpen}
+      onClose={() => setIsMathPaletteOpen(false)}
+      onSelect={insertMathInMonaco}
+    />
+    <ChartBuilderModal
+      isOpen={chartModal.open}
+      initialSpec={chartModal.initialSpec}
+      noteHtml={value}
+      isEditing={!!chartModal.editId}
+      onClose={() => setChartModal({ open: false })}
+      onSubmit={(html) => {
+        const editId = chartModal.editId
+        setChartModal({ open: false })
+        if (editorMode === 'edit' || (editorMode === 'live' && editorRef.current?.hasTextFocus())) {
+          const ed = editorRef.current
+          if (ed) {
+            ed.focus()
+            const sel = ed.getSelection()
+            if (sel) {
+              ed.executeEdits('chart-insert', [{ range: sel, text: html, forceMoveMarkers: true }])
+            }
+          }
+          return
+        }
+        iframeRef.current?.contentWindow?.postMessage({ type: 'NF_INSERT_CHART', html, editId }, '*')
+      }}
+    />
     </InsertFrame>
   )
 }

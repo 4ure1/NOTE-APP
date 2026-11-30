@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Design 1 — Trois colonnes</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Design 1 : le modèle « Super Notes » appliqué tel quel — navigation / liste de notes / page.
+   Ardoise froide, une seule famille (Plex), liens ambre. */
+:root {
+  --nav: #191c20;
+  --list: #1e2126;
+  --page: #23262b;
+  --hover: #2a2e34;
+  --sel: #30353c;
+  --line: #2f3339;
+  --text: #e3e5e8;
+  --text-2: #b4bac3;
+  --muted: #8b929c;
+  --amber: #e5b55c;
+  --green: #5cc58a;
+  --red: #e5636f;
+  --ui: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1440px; height: 900px; overflow: hidden; }
+body { background: var(--page); color: var(--text); font: 13px/20px var(--ui); -webkit-font-smoothing: antialiased; }
+svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.app { display: grid; grid-template-columns: 232px 300px 1fr; height: 900px; }
+
+/* Navigation */
+.nav { background: var(--nav); display: flex; flex-direction: column; padding: 14px 10px; border-right: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 8px; padding: 2px 8px 16px; font-weight: 600; letter-spacing: .2px; }
+.brand b { width: 22px; height: 22px; border-radius: 6px; background: var(--red); display: grid; place-items: center; font-size: 12px; color: #fff; }
+.nav a { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 6px; color: var(--text-2); text-decoration: none; }
+.nav a.on { background: var(--sel); color: var(--text); }
+.nav a .n { margin-left: auto; color: var(--muted); font-size: 12px; }
+.nav h4 { display: flex; justify-content: space-between; margin: 22px 10px 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.nav h4 span { color: var(--amber); font-weight: 500; }
+.tag { padding: 4px 10px; color: var(--text-2); }
+.nav .foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 10px; }
+.nav .foot a { font-size: 12px; padding: 4px 10px; color: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+
+/* Liste */
+.list { background: var(--list); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.list header { height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.list header svg { color: var(--muted); }
+.search { margin: 12px; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 7px; background: var(--nav); color: var(--muted); }
+.search kbd { margin-left: auto; font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.item { margin: 0 8px 2px; padding: 10px 12px; border-radius: 8px; }
+.item.on { background: var(--sel); }
+.item h3 { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: 6px; align-items: center; }
+.item h3 .pin { margin-left: auto; color: var(--green); width: 14px; height: 14px; }
+.item p { color: var(--muted); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.item .meta { margin-top: 6px; font-size: 12px; color: var(--muted); display: flex; gap: 10px; }
+.item .meta i { font-style: normal; color: var(--amber); }
+
+/* Page */
+.main { display: flex; flex-direction: column; min-width: 0; }
+.bar { height: 48px; display: flex; align-items: center; gap: 14px; padding: 0 18px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.bar .grow { flex: 1; }
+.seg { display: flex; background: var(--nav); border-radius: 7px; padding: 2px; }
+.seg span { padding: 3px 10px; border-radius: 5px; font-size: 12px; }
+.seg span.on { background: var(--sel); color: var(--text); }
+.avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--red); color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 600; }
+.doc { padding: 34px 56px; max-width: 820px; overflow: hidden; flex: 1; }
+.doc h1 { font-size: 26px; line-height: 34px; font-weight: 600; margin-bottom: 14px; }
+.doc h2 { font-size: 15px; font-weight: 600; margin: 22px 0 6px; }
+.doc p { color: var(--text-2); max-width: 68ch; }
+.doc a { color: var(--amber); text-decoration: underline; text-underline-offset: 3px; }
+pre { margin: 12px 0; background: #1a1d21; border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; font: 12.5px/20px var(--mono); color: #cfd5dd; }
+pre .k { color: #c792ea; } pre .f { color: #82aaff; } pre .s { color: #c3e88d; } pre .c { color: #6b7380; }
+.callout { margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--amber); background: rgba(229, 181, 92, .08); color: var(--text-2); border-radius: 0 6px 6px 0; }
+.crumb { height: 36px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; padding: 0 18px; color: var(--muted); font-size: 12px; }
+.crumb b { color: var(--text-2); font-weight: 500; }
+
+/* Menu ouvert */
+.menu { position: absolute; top: 44px; right: 54px; width: 228px; background: #262a30; border: 1px solid #383d44; border-radius: 9px; padding: 6px; box-shadow: 0 16px 40px rgba(0,0,0,.45); }
+.menu div { display: flex; align-items: center; padding: 6px 10px; border-radius: 5px; color: var(--text-2); }
+.menu div:first-child { background: var(--sel); color: var(--text); }
+.menu div kbd { margin-left: auto; font: 11px var(--mono); color: var(--muted); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
+.menu .danger { color: var(--red); }
+.box { margin-left: auto; width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid var(--muted); }
+.box.ok { background: var(--green); border-color: var(--green); }
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="notes" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.3l1-6.2L3 9.7l6.2-.9z"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l-1 7 4 3H6l4-3z"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="sort" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+</svg>
+
+<div class="app">
+  <nav class="nav">
+    <div class="brand"><b>N</b>NOTE-APP</div>
+    <a class="on"><svg class="i"><use href="#notes"/></svg>Toutes les notes<span class="n">128</span></a>
+    <a><svg class="i"><use href="#star"/></svg>Favoris<span class="n">9</span></a>
+    <a><svg class="i"><use href="#clock"/></svg>Récentes</a>
+    <a><svg class="i"><use href="#trash"/></svg>Corbeille<span class="n">3</span></a>
+    <a><svg class="i"><use href="#gear"/></svg>Paramètres</a>
+    <h4>Tags <span>Modifier</span></h4>
+    <div class="tag">#react</div>
+    <div class="tag">#révisions</div>
+    <div class="tag">#electron</div>
+    <div class="tag">#algo</div>
+    <div class="foot">
+      <a><span class="dot"></span>Ollama connecté</a>
+      <a>Raccourcis clavier</a>
+      <a>À propos</a>
+    </div>
+  </nav>
+
+  <section class="list">
+    <header><svg class="i"><use href="#sort"/></svg>Toutes les notes<svg class="i"><use href="#edit"/></svg></header>
+    <div class="search"><svg class="i"><use href="#search"/></svg>Rechercher une note<kbd>Ctrl P</kbd></div>
+    <div class="item on"><h3>Hooks React : useEffect<svg class="i pin"><use href="#pin"/></svg></h3><p>Un effet s’exécute après le rendu. Le tableau de dépendances décide quand il repart.</p><div class="meta">Il y a 4 min <i>#react</i></div></div>
+    <div class="item"><h3>Preload et contextBridge</h3><p>N’exposer que window.api, une méthode par canal IPC, jamais ipcRenderer.</p><div class="meta">Hier <i>#electron</i></div></div>
+    <div class="item"><h3>Tri fusion en TypeScript</h3><p>Diviser, trier chaque moitié, fusionner. O(n log n) dans tous les cas.</p><div class="meta">Lundi <i>#algo</i></div></div>
+    <div class="item"><h3>Fiche — réseaux TCP/IP</h3><p>Les quatre couches, le handshake en trois temps et les ports courants.</p><div class="meta">12 nov. <i>#révisions</i></div></div>
+    <div class="item"><h3>Idées pour le mémoire</h3><p>Comparer trois éditeurs locaux sur la reprise après plantage.</p><div class="meta">8 nov.</div></div>
+    <div class="item"><h3>CSS grid : cheat sheet</h3><p>grid-template-areas, minmax, auto-fill contre auto-fit.</p><div class="meta">3 nov.</div></div>
+  </section>
+
+  <main class="main" style="position:relative">
+    <div class="bar"><svg class="i"><use href="#side"/></svg><span class="grow"></span>
+      <div class="seg"><span>Code</span><span class="on">Aperçu</span><span>Côte à côte</span></div>
+      <svg class="i"><use href="#clock"/></svg><svg class="i"><use href="#more"/></svg><div class="avatar">A</div></div>
+    <article class="doc">
+      <h1>Hooks React : useEffect</h1>
+      <p>Un effet s’exécute <strong>après</strong> le rendu, une fois le DOM à jour. Le tableau de dépendances décide quand il repart ; une fonction renvoyée sert au nettoyage. Voir aussi <a>Rendu et réconciliation</a>.</p>
+      <h2>Abonnement avec nettoyage</h2>
+<pre><span class="k">useEffect</span>(() =&gt; {
+  <span class="k">const</span> id = <span class="f">setInterval</span>(tick, <span class="s">1000</span>)
+  <span class="k">return</span> () =&gt; <span class="f">clearInterval</span>(id) <span class="c">// au démontage</span>
+}, [tick])</pre>
+      <div class="callout">Sans tableau de dépendances, l’effet repart après chaque rendu.</div>
+      <h2>À retenir</h2>
+      <p>Un effet par préoccupation. Si une valeur se calcule à partir des props, ce n’est pas un effet : calculez-la pendant le rendu.</p>
+    </article>
+    <div class="crumb">Toutes les notes <span>›</span> <b>Hooks React : useEffect</b></div>
+    <div class="menu">
+      <div>Épingler en haut<span class="box ok"></span></div>
+      <div>Markdown<span class="box"></span></div>
+      <div>Copier le lien interne</div>
+      <hr>
+      <div>Exporter en PDF<kbd>Ctrl E</kbd></div>
+      <div>Historique…<kbd>Ctrl H</kbd></div>
+      <hr>
+      <div class="danger">Mettre à la corbeille</div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

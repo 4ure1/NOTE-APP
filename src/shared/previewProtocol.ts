@@ -22,6 +22,8 @@ export type PreviewMessage =
   | { type: 'NF_BUSY'; busy: boolean }
   | { type: 'NF_SAVE_SHAPE'; shape: Record<string, unknown> }
   | { type: 'NF_CODE_HIGHLIGHT'; blocks: unknown[] }
+  | { type: 'NF_RENDER_MATH'; id: string; tex: string; display: boolean }
+  | { type: 'NF_OPEN_CHART'; rawData?: string; chartSpec?: string; editId?: string }
 
 export type PreviewMessageType = PreviewMessage['type']
 
@@ -38,7 +40,9 @@ export const PREVIEW_MESSAGE_TYPES: readonly PreviewMessageType[] = [
   'NF_SHORTCUT',
   'NF_BUSY',
   'NF_SAVE_SHAPE',
-  'NF_CODE_HIGHLIGHT'
+  'NF_CODE_HIGHLIGHT',
+  'NF_RENDER_MATH',
+  'NF_OPEN_CHART'
 ]
 
 const MAX_HREF = 8192
@@ -147,6 +151,27 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
       const blocks = field(data, 'blocks')
       return Array.isArray(blocks) && blocks.length <= MAX_BLOCKS ? { type, blocks } : null
     }
+    case 'NF_RENDER_MATH': {
+      const id = field(data, 'id')
+      const tex = field(data, 'tex')
+      const display = field(data, 'display')
+      if (!isText(id, 100) || !id || !isText(tex, 8000) || typeof display !== 'boolean') return null
+      return { type, id, tex, display }
+    }
+    case 'NF_OPEN_CHART': {
+      const rawData = field(data, 'rawData')
+      const chartSpec = field(data, 'chartSpec')
+      const editId = field(data, 'editId')
+      if (rawData !== undefined && !isText(rawData, 50000)) return null
+      if (chartSpec !== undefined && !isText(chartSpec, 50000)) return null
+      if (editId !== undefined && !isText(editId, 100)) return null
+      return {
+        type,
+        ...(rawData !== undefined ? { rawData } : {}),
+        ...(chartSpec !== undefined ? { chartSpec } : {}),
+        ...(editId !== undefined ? { editId } : {})
+      }
+    }
     default:
       return null
   }
@@ -181,6 +206,9 @@ export type AppMessage =
   | { type: 'NF_DRAW' }
   | { type: 'NF_SHAPE_SAVED'; done: boolean }
   | { type: 'NF_CODE_TOKENS'; blocks: unknown[] }
+  | { type: 'NF_OPEN_MATH' }
+  | { type: 'NF_MATH_SVG'; id: string; svg: string }
+  | { type: 'NF_INSERT_CHART'; html: string; editId?: string }
 
 /**
  * Côté aperçu : message de l'app relu, ou null. Fonction autonome (aucun import, aucune constante
@@ -265,6 +293,21 @@ export function readAppMessage(data: unknown): AppMessage | null {
   if (type === 'NF_CODE_TOKENS') {
     const blocks = get('blocks')
     return Array.isArray(blocks) ? { type, blocks } : null
+  }
+  if (type === 'NF_OPEN_MATH') return { type }
+  if (type === 'NF_MATH_SVG') {
+    const id = get('id')
+    const svg = get('svg')
+    if (typeof id !== 'string' || !id || id.length > 100) return null
+    if (typeof svg !== 'string' || svg.length > 500000) return null
+    return { type, id, svg }
+  }
+  if (type === 'NF_INSERT_CHART') {
+    const html = get('html')
+    const editId = get('editId')
+    if (typeof html !== 'string' || !html || html.length > 500000) return null
+    if (editId !== undefined && (typeof editId !== 'string' || editId.length > 100)) return null
+    return { type, html, ...(editId !== undefined ? { editId } : {}) }
   }
   return null
 }

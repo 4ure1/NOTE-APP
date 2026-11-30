@@ -1,4 +1,4 @@
-import mathJaxUrl from 'mathjax/es5/tex-svg.js?url'
+import mathJaxUrl from 'mathjax/es5/tex-svg-full.js?url'
 import { hasMath, splitMath } from '../../../shared/mathText'
 
 /**
@@ -42,6 +42,20 @@ const MATH_CSS =
   'mjx-container[jax="SVG"]>svg{overflow:visible;min-height:1px;min-width:1px}' +
   'mjx-container[jax="SVG"][display="true"]{display:block;text-align:center;margin:1em 0;max-width:100%;overflow-x:auto;overflow-y:hidden}' +
   'mjx-assistive-mml{display:none}'
+
+/** Dessine une seule formule TeX en SVG autonome (vide si erreur TeX). */
+export async function renderSingleTexToSvg(tex: string, display: boolean): Promise<string> {
+  try {
+    const api = await loadMathJax()
+    const drawn = api.tex2svg(tex, { display })
+    if (drawn.querySelector('[data-mjx-error]')) return ''
+    const svg = drawn.querySelector('svg')
+    return svg ? svg.outerHTML : ''
+  } catch (err) {
+    console.warn('[Math] Rendu impossible :', tex, err)
+    return ''
+  }
+}
 
 /** Remplace les formules par leur dessin ; le HTML tel quel s'il n'y en a pas ou si le dessin échoue. */
 export async function renderMathInHtml(html: string): Promise<string> {

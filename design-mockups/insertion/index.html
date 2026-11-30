@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Barre d’insertion — maquette</title>
+<link rel="stylesheet" href="../../src/renderer/src/assets/theme.css">
+<link rel="stylesheet" href="insertion.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side" aria-label="Barre latérale">
+    <div class="u-search"><svg class="i"><use href="#search"/></svg>Rechercher<span>Ctrl P</span></div>
+    <div class="u-row"><svg class="i"><use href="#clock"/></svg>Récentes</div>
+    <div class="u-row"><svg class="i"><use href="#star"/></svg>Favoris</div>
+    <div class="u-row"><svg class="i"><use href="#board"/></svg>Tableau</div>
+    <div class="u-sec">Mes notes</div>
+    <div class="u-row"><svg class="i"><use href="#folder"/></svg>Réseaux</div>
+    <div class="u-row in on"><svg class="i"><use href="#file"/></svg>Réseau du lycée</div>
+    <div class="u-row in"><svg class="i"><use href="#file"/></svg>Modèle OSI</div>
+    <div class="u-row"><svg class="i"><use href="#folder"/></svg>Algorithmique</div>
+    <div class="u-row"><svg class="i"><use href="#folder"/></svg>Droit</div>
+  </aside>
+
+  <main class="work">
+    <header class="bar">
+      <div class="path">Réseaux<svg class="i s"><use href="#right"/></svg><b>Réseau du lycée.html</b></div>
+      <div class="acts">
+        <div class="seg"><button>Code</button><button>Côte à côte</button><button class="on">Aperçu</button></div>
+        <button class="txt only-c" data-panel="all" id="btnC"><svg class="i"><use href="#plus"/></svg>Insérer</button>
+        <button class="txt"><svg class="i"><use href="#clock"/></svg>Historique</button>
+        <button class="ico" aria-label="Plus"><svg class="i"><use href="#more"/></svg></button>
+      </div>
+    </header>
+
+    <!-- Variante A : ruban -->
+    <div class="ribbon only-a" role="toolbar" aria-label="Insertion" id="ribbon"></div>
+
+    <div class="body">
+      <!-- Variante B : rail -->
+      <div class="rail only-b" role="toolbar" aria-label="Insertion" id="rail"></div>
+      <div class="sheet" id="note">
+        <div class="container" id="doc">
+          <h1>Réseau du lycée</h1>
+          <p>Le réseau relie trois salles au serveur de fichiers. Chaque salle a son commutateur, relié au routeur principal.</p>
+          <div class="step"><span class="label">À retenir</span><p>Un commutateur travaille avec les adresses MAC, un routeur avec les adresses IP.</p></div>
+          <h2>Adressage</h2>
+          <table><tr><th>Salle</th><th>Réseau</th><th>Passerelle</th></tr><tr><td>B12</td><td>192.168.12.0/24</td><td>192.168.12.1</td></tr><tr><td>B14</td><td>192.168.14.0/24</td><td>192.168.14.1</td></tr></table>
+          <p>Le pare-feu bloque tout ce qui vient de l’extérieur, sauf le port 443.</p>
+        </div>
+      </div>
+      <!-- Variante C : panneau -->
+      <aside class="dock only-c" id="dock" aria-label="Insérer"></aside>
+    </div>
+    <footer class="foot"><span class="dot"></span>Enregistré<span>HTML</span><span class="grow"></span><span>64 mots</span></footer>
+  </main>
+</div>
+
+<div class="switch" role="group" aria-label="Variantes de la maquette">
+  <button data-v="a">A · Ruban</button><button data-v="b">B · Rail</button><button data-v="c">C · Panneau</button>
+</div>
+<script src="icons.js"></script>
+<script src="insertion.js"></script>
+</body>
+</html>

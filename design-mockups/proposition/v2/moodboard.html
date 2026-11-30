@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Moodboard : cahier de nuit</title>
+<link rel="stylesheet" href="cahier.css">
+<style>
+  body { padding: 40px 56px; display: grid; grid-template-columns: 360px 1fr; gap: 48px; }
+  .intro h1 { font-family: var(--titre); font-weight: 400; font-size: 44px; line-height: 48px; letter-spacing: -0.01em; margin-bottom: 16px; }
+  .intro h1 em { color: var(--marge); }
+  .intro p { color: var(--graphite); margin-bottom: 16px; max-width: 34ch; }
+  .intro h2 { font-size: 14px; font-weight: 700; margin: 24px 0 8px; }
+  .sw { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sw div { display: flex; gap: 10px; align-items: center; font-size: 12.5px; line-height: 16px; color: var(--graphite); }
+  .sw i { width: 32px; height: 32px; border-radius: 3px; border: 1px solid rgba(255,255,255,.08); flex-shrink: 0; }
+  .sw b { color: var(--papier); font-weight: 700; display: block; }
+  .type { border-left: 2px solid var(--marge); padding-left: 16px; }
+  .type .t { font-family: var(--titre); font-size: 28px; line-height: 32px; }
+  .type .u { font-size: 14px; color: var(--graphite); }
+  .refs { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 16px 20px; }
+  figure img { width: 100%; height: 206px; object-fit: cover; object-position: top; display: block; border: 1px solid var(--reglure-forte); border-radius: 3px; }
+  figcaption { font-size: 12.5px; line-height: 17px; color: var(--graphite); margin-top: 8px; }
+  figcaption b { color: var(--papier); }
+  .seyes-demo { height: 120px; border-radius: 3px; position: relative; overflow: hidden; border: 1px solid var(--reglure-forte); }
+  .seyes-demo::before { content: ''; position: absolute; top: 0; bottom: 0; left: 64px; width: 2px; background: var(--marge); }
+  .seyes-demo span { position: absolute; left: 80px; font-family: var(--titre); font-style: italic; font-size: 20px; color: var(--papier); }
+</style>
+</head>
+<body>
+  <section class="intro">
+    <h1>Cahier <em>de nuit</em></h1>
+    <p>Vos notes sont des cours : algorithmique, réseaux, systèmes. Leur monde, c'est le cahier à grands carreaux. L'interface en reprend deux traits seulement, la réglure bleue et la marge rouge, à l'encre, sur fond sombre.</p>
+    <div class="seyes-demo seyes"><span style="top:30px">La marge sépare</span><span style="top:62px">l'outil de la note.</span></div>
+    <h2>Palette</h2>
+    <div class="sw">
+      <div><i style="background:var(--encre)"></i><span><b>Encre</b>#121624 fond</span></div>
+      <div><i style="background:var(--encre-2)"></i><span><b>Encre 2</b>#171c2c marge</span></div>
+      <div><i style="background:var(--reglure-forte)"></i><span><b>Réglure</b>#2d3754 lignes</span></div>
+      <div><i style="background:var(--papier)"></i><span><b>Papier</b>#ebe6da texte</span></div>
+      <div><i style="background:var(--marge)"></i><span><b>Marge</b>#ec5b73 signature</span></div>
+      <div><i style="background:var(--stylo)"></i><span><b>Stylo</b>#8fb4ff liens, focus</span></div>
+    </div>
+    <h2>Typographie</h2>
+    <div class="type">
+      <div class="t">Newsreader, pour les titres</div>
+      <div class="u">Atkinson Hyperlegible pour l'interface : dessinée pour la lisibilité, chaque lettre se distingue (Il1, O0).</div>
+    </div>
+  </section>
+
+  <section class="refs">
+    <figure><img src="../references/shots/ia-writer.png"><figcaption><b>iA Writer</b> : la typographie fait l'interface. Presque aucun cadre, le curseur porte la couleur.</figcaption></figure>
+    <figure><img src="../references/shots/zed.png"><figcaption><b>Zed</b> : une grille de construction visible, des raccourcis intégrés aux boutons, un serif italique contre une interface technique.</figcaption></figure>
+    <figure><img src="../references/shots/arena.png"><figcaption><b>Are.na</b> : retenue éditoriale, liste lettrée, boutons rectangulaires et plats, rien de décoratif.</figcaption></figure>
+    <figure><img src="../references/shots/bear.png"><figcaption><b>Bear</b> : une seule couleur chaude, le rouge, pour signer l'app. Un soulignement dessiné à la main.</figcaption></figure>
+    <figure><img src="../references/shots/craft.png"><figcaption><b>Craft</b> : la matière du papier (déchirures, lignes de cahier) comme identité, et un serif pour la voix.</figcaption></figure>
+    <figure><img src="../references/shots/obsidian.png"><figcaption><b>Obsidian</b>, contre-exemple : l'arbre et les onglets sont justes, mais le violet sur anthracite est le réglage par défaut du genre.</figcaption></figure>
+  </section>
+</body>
+</html>

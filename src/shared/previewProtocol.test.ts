@@ -162,6 +162,32 @@ describe('messages app → aperçu', () => {
     expect(readAppMessage(Object.create({ type: 'NF_DRAW' }))).toBeNull()
   })
 
+  it('messages mathématiques : formes valides et refus hors bornes', () => {
+    expect(
+      readPreviewMessage({ type: 'NF_RENDER_MATH', id: 'm1', tex: '\\frac{a}{b}', display: false })
+    ).toEqual({ type: 'NF_RENDER_MATH', id: 'm1', tex: '\\frac{a}{b}', display: false })
+    expect(readPreviewMessage({ type: 'NF_RENDER_MATH', id: '', tex: 'x', display: false })).toBeNull()
+    expect(
+      readPreviewMessage({ type: 'NF_RENDER_MATH', id: 'm1', tex: 'x'.repeat(9000), display: false })
+    ).toBeNull()
+    expect(readAppMessage({ type: 'NF_OPEN_MATH' })).toEqual({ type: 'NF_OPEN_MATH' })
+    expect(readAppMessage({ type: 'NF_MATH_SVG', id: 'm1', svg: '<svg></svg>' })).toEqual({
+      type: 'NF_MATH_SVG',
+      id: 'm1',
+      svg: '<svg></svg>'
+    })
+    expect(readAppMessage({ type: 'NF_MATH_SVG', id: '', svg: '<svg/>' })).toBeNull()
+    expect(readPreviewMessage({ type: 'NF_OPEN_CHART', rawData: '1,2,3' })).toEqual({
+      type: 'NF_OPEN_CHART',
+      rawData: '1,2,3'
+    })
+    expect(readAppMessage({ type: 'NF_INSERT_CHART', html: '<figure/>', editId: 'c1' })).toEqual({
+      type: 'NF_INSERT_CHART',
+      html: '<figure/>',
+      editId: 'c1'
+    })
+  })
+
   it('autonome : sa source s’exécute seule (injectée dans l’iframe)', () => {
     const fn = new Function('return ' + readAppMessage.toString())() as typeof readAppMessage
     expect(fn({ type: 'SET_HTML_ZOOM', zoom: 90 })).toEqual({ type: 'SET_HTML_ZOOM', zoom: 90 })

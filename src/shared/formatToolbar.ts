@@ -36,6 +36,11 @@ export interface FormatToolbarOptions {
   isEnabled: () => boolean
   /** Alignement et bordures ; absent : leurs boutons ne sont pas affichés. */
   style?: NoteStyle
+  /** Actions mathématiques sur la sélection ou ouverture de la palette Maths & Stats. */
+  math?: {
+    onWrap: (kind: 'sup' | 'sub' | 'bar' | 'frac', selectedText: string) => void
+    onOpenPalette: (anchor: { left: number; top: number }) => void
+  }
 }
 
 export interface FormatToolbar {
@@ -97,7 +102,9 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
     let n: Node | null = node
     while (n && n !== doc.body) {
       if (isElement(n)) {
+        if (n.classList && n.classList.contains('nf-m-slot')) return false
         const tag = n.nodeName.toUpperCase()
+        if (tag === 'MJX-CONTAINER' && n.hasAttribute('data-nf-tex')) return false
         if (tag === 'SVG' || tag === 'SCRIPT' || tag === 'STYLE') return true
         if (n.getAttribute('contenteditable') === 'false' || n.hasAttribute(HELPER)) return true
       }
@@ -557,6 +564,36 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
       separator(b)
       b.appendChild(borderPicker(b, style))
     }
+    if (options.math) {
+      const mathApi = options.math
+      const runWrap = (kind: 'sup' | 'sub' | 'bar' | 'frac'): void => {
+        const sel = doc.getSelection()
+        let txt = sel ? sel.toString() : ''
+        if (sel && sel.rangeCount) {
+          const frag = sel.getRangeAt(0).cloneContents()
+          const mjx = frag.querySelector ? frag.querySelector('mjx-container[data-nf-tex]') : null
+          const texAttr = mjx ? mjx.getAttribute('data-nf-tex') : ''
+          if (texAttr && (!txt.trim() || frag.childNodes.length === 1)) txt = texAttr
+        }
+        hide()
+        mathApi.onWrap(kind, txt)
+      }
+      separator(b)
+      b.appendChild(button('x<sup>n</sup>', 'Mettre en puissance / exposant', () => runWrap('sup')))
+      b.appendChild(button('x<sub>n</sub>', 'Mettre en indice', () => runWrap('sub')))
+      b.appendChild(button('x&#772;', 'Mettre une barre au-dessus', () => runWrap('bar')))
+      b.appendChild(button('a/b', 'Mettre en fraction (haut → bas)', () => runWrap('frac')))
+      const mathBtn = button(
+        '&Sigma; Maths &#9662;',
+        'Choisir un élément mathématique / statistique (Ctrl+G)',
+        () => {
+          const r = mathBtn.getBoundingClientRect()
+          hide()
+          mathApi.onOpenPalette({ left: r.left, top: r.bottom + 6 })
+        }
+      )
+      b.appendChild(mathBtn)
+    }
     return b
   }
 
@@ -594,9 +631,10 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
       'mouseup',
       (e: MouseEvent) => {
         // Clic sur une autre interface de l'aperçu (poignée, menu…) : la barre ne revient pas
+        // Exception : les cases de formule (.nf-m-slot) sont éditables et peuvent afficher la barre
         const el = e.target as Element | null
         const other = el && el.closest ? el.closest('[' + HELPER + ']') : null
-        if (other && other !== bar) return
+        if (other && other !== bar && !(el && el.closest && el.closest('.nf-m-slot'))) return
         setTimeout(refresh, 0)
       },
       true

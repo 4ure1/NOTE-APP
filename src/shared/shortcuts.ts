@@ -46,6 +46,12 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   { id: 'mode-preview', label: 'Aperçu seul', group: 'Affichage', remote: true },
   { id: 'open-history', label: 'Historique des versions', group: 'Notes', remote: true },
   { id: 'open-export', label: 'Exporter la note', group: 'Notes', remote: true },
+  {
+    id: 'open-math-palette',
+    label: 'Insérer un élément mathématique / statistique',
+    group: 'Notes',
+    remote: true
+  },
   { id: 'toggle-outline', label: 'Plan de la note', group: 'Affichage', remote: true },
   { id: 'toggle-zen', label: 'Mode zen', group: 'Affichage', remote: true },
   { id: 'toggle-fullscreen', label: 'Plein écran', group: 'Affichage', remote: true },
@@ -121,7 +127,8 @@ export const DEFAULT_SHORTCUTS: ShortcutMapping[] = [
   combo('24', 'zoom-in', '+', { ctrl: true }),
   combo('25', 'zoom-out', '-', { ctrl: true }),
   combo('26', 'zoom-reset', '0', { ctrl: true }),
-  combo('27', 'toggle-insert-bar', 'a', { ctrl: true, shift: true })
+  combo('27', 'toggle-insert-bar', 'a', { ctrl: true, shift: true }),
+  combo('28', 'open-math-palette', 'g', { ctrl: true })
 ]
 
 const ACTION_IDS = new Set(SHORTCUT_ACTIONS.map((a) => a.id))

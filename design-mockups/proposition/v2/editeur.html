@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Cahier de nuit : éditeur</title>
+<link rel="stylesheet" href="cahier.css">
+<style>
+  .app { display: flex; height: 900px; }
+  .side { width: 248px; background: var(--encre-2); display: flex; flex-direction: column; padding: 16px 0 12px; }
+  .brand { padding: 0 16px 0 24px; height: 40px; font-family: var(--titre); font-style: italic; font-size: 22px; }
+  .search { margin: 8px 16px 0 24px; display: flex; align-items: center; gap: 8px; height: 32px; border-bottom: 1px solid var(--reglure-forte); color: var(--gomme); }
+  .search span { flex: 1; }
+  .k { font-size: 12px; color: var(--gomme); font-weight: 400; flex: none !important; }
+  .ruled { position: absolute; inset: 0; opacity: .4; }
+  .it { position: relative; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 16px 0 24px; color: var(--graphite); }
+  .it span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .it.on { color: var(--papier); background: linear-gradient(90deg, var(--surligneur), transparent 70%); }
+  .it.on::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: var(--marge); }
+  .head { padding: 0 16px 0 24px; margin-top: 24px; height: 32px; display: flex; align-items: center; font-weight: 700; font-size: 13px; }
+  .lv2 { padding-left: 46px; }
+
+  .doc { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .bar { height: 48px; display: flex; align-items: center; gap: 24px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--reglure-forte); }
+  .crumb { color: var(--gomme); display: flex; gap: 8px; }
+  .crumb b { color: var(--papier); font-weight: 700; }
+  .grow { flex: 1; }
+  .modes { display: flex; gap: 20px; height: 48px; }
+  .modes span { display: flex; align-items: center; color: var(--graphite); border-bottom: 2px solid transparent; }
+  .modes span.on { color: var(--papier); border-color: var(--marge); }
+  .txt { color: var(--graphite); display: flex; gap: 8px; align-items: center; }
+  .exp { color: var(--encre); background: var(--papier); padding: 3px 14px; border-radius: 3px; font-weight: 700; }
+  .more { color: var(--graphite); width: 28px; height: 28px; display: grid; place-items: center; }
+
+  .sheet { flex: 1; position: relative; overflow: hidden; }
+  .sheet .marge { position: absolute; top: 0; bottom: 0; left: 96px; width: 2px; background: var(--marge); opacity: .85; }
+  .note { position: relative; margin-left: 128px; max-width: 680px; padding-top: 48px; }
+  .note h1 { font-family: var(--titre); font-weight: 500; font-size: 34px; line-height: 48px; letter-spacing: -0.01em; }
+  .meta { color: var(--gomme); font-size: 13px; line-height: 32px; display: flex; gap: 16px; }
+  .meta b { color: #7ee0a8; font-weight: 400; }
+  .note p { color: #cfd3de; font-size: 15.5px; line-height: 32px; margin-top: 16px; }
+  .note h2 { font-family: var(--titre); font-weight: 500; font-size: 24px; line-height: 32px; margin-top: 32px; }
+  .step { margin-top: 16px; border-left: 3px solid var(--stylo); padding: 4px 0 4px 16px; }
+  .step b { color: var(--stylo); }
+  .note .side-note { position: absolute; left: -124px; width: 84px; text-align: right; font-size: 12.5px; line-height: 18px; color: var(--marge); font-style: italic; }
+
+  .ai { width: 320px; background: var(--encre-2); display: flex; flex-direction: column; }
+  .tabs { height: 48px; display: flex; gap: 18px; padding: 0 20px; border-bottom: 1px solid var(--reglure-forte); }
+  .tabs span { display: flex; align-items: center; color: var(--graphite); border-bottom: 2px solid transparent; }
+  .tabs span.on { color: var(--papier); border-color: var(--marge); }
+  .msg { padding: 20px; color: var(--graphite); line-height: 24px; }
+  .msg b { color: var(--papier); }
+  .sugg { padding: 0 20px; display: flex; flex-direction: column; }
+  .sugg span { height: 32px; display: flex; align-items: center; border-bottom: 1px solid var(--reglure); color: var(--papier); }
+  .ask { margin: auto 20px 20px; border-bottom: 1px solid var(--reglure-forte); height: 40px; display: flex; align-items: center; justify-content: space-between; color: var(--gomme); }
+  .menu { position: absolute; top: 46px; right: 330px; width: 248px; background: var(--encre-3); border: 1px solid var(--reglure-forte); border-radius: 3px; padding: 6px 0; box-shadow: 0 16px 40px rgba(4, 6, 14, .55); z-index: 3; }
+  .menu div { height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; color: var(--papier); }
+  .menu div.on { background: var(--surligneur); }
+  .menu hr { border: 0; border-top: 1px solid var(--reglure-forte); margin: 6px 0; }
+</style>
+</head>
+<body>
+<div class="app" style="position:relative">
+  <aside class="side">
+    <div class="brand">NOTE-APP</div>
+    <div class="search"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></svg><span>Rechercher</span><span class="k">Ctrl P</span></div>
+    <div class="head">Mes notes</div>
+    <div class="it"><svg class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span>01 - Algorithmique</span></div>
+    <div class="it" style="color:var(--papier)"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg><span>02 - Programmation Web</span></div>
+    <div class="it lv2"><span>react-hooks</span></div>
+    <div class="it lv2 on"><span>architecture-reseaux</span></div>
+    <div class="it lv2"><span>tp3-sockets</span></div>
+    <div class="it"><svg class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span>03 - Systèmes d'exploitation</span></div>
+  </aside>
+
+  <section class="doc">
+    <div class="bar">
+      <div class="crumb">02 - Programmation Web <span>/</span> <b>architecture-reseaux</b></div>
+      <div class="grow"></div>
+      <div class="modes"><span>Code</span><span>Côte à côte</span><span class="on">Aperçu</span></div>
+      <div class="grow"></div>
+      <span class="txt">Historique</span>
+      <span class="exp">Exporter</span>
+      <span class="more focus"><svg class="ico" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></span>
+    </div>
+    <div class="sheet">
+      <div class="ruled seyes"></div>
+      <div class="marge"></div>
+      <div class="note">
+        <h1>Couche transport : TCP ou UDP</h1>
+        <div class="meta"><b>En cours</b><span>#réseaux</span><span>modifiée il y a 15 min</span></div>
+        <p>La couche 4 assure la communication de bout en bout entre les processus applicatifs distants. Deux protocoles s'y partagent le travail.</p>
+        <h2>Établir la connexion</h2>
+        <span class="side-note" style="top:258px">à revoir pour le partiel</span>
+        <div class="step"><p style="margin:0"><b>Étape 1, la poignée de main en trois temps :</b> SYN, puis SYN-ACK, puis ACK, avant tout échange de données applicatives.</p></div>
+        <p>UDP ne garantit pas la livraison mais offre une latence minimale, utile pour la vidéo en direct.</p>
+      </div>
+    </div>
+  </section>
+
+  <aside class="ai">
+    <div class="tabs"><span class="on">Claude</span><span>ChatGPT</span><span>Gemini</span><span>Agent</span></div>
+    <div class="msg"><b>Sur cette note</b><br>Je peux la résumer, vérifier une notion ou préparer un QCM d'entraînement.</div>
+    <div class="sugg"><span>Résumer en 5 points</span><span>Créer un QCM de 10 questions</span><span>Expliquer SYN-ACK simplement</span></div>
+    <div class="ask">Posez une question sur cette note<span class="k">Entrée</span></div>
+  </aside>
+
+  <div class="menu">
+    <div class="on">Plan de la note <span class="k">Ctrl Maj O</span></div>
+    <div>Ajouter aux favoris</div>
+    <div>Ouvrir côte à côte</div>
+    <div>Ouvrir dans le navigateur</div>
+    <hr>
+    <div>Colorer le code</div>
+    <div>Machine à écrire</div>
+    <div>Mode zen <span class="k">Ctrl Maj Z</span></div>
+  </div>
+</div>
+</body>
+</html>

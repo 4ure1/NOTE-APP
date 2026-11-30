@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formes, UML et dessin — maquette</title>
+<style>
+:root{--app:#19191a;--side:#1f1f20;--ed:#1e1e1e;--page:#252526;--raised:#252526;--ctl:#2a2a2c;--act:#303033;--hover:#2a2a2c;
+--t:#e6e4df;--t2:#b0afab;--t3:#9a9995;--ts:#f4f2ed;--line:rgba(255,255,255,.08);--line2:#3e3e42;--acc:#84b4ff;--marge:#e45a6b;
+--ui:'Segoe UI',system-ui,sans-serif}
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+html,body{height:100%;margin:0}
+body{background:var(--app);color:var(--t);font:13px var(--ui);overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.app{display:flex;flex-direction:column;height:100%}
+.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.head{display:flex;align-items:center;height:40px;padding:0 14px;border-bottom:1px solid var(--line);color:var(--t3);flex:none;gap:8px}
+.head b{color:var(--ts);font-weight:500}
+.ribbon{display:flex;align-items:center;gap:2px;height:40px;padding:0 10px;border-bottom:1px solid var(--line);background:var(--ed);flex:none;overflow-x:auto;scrollbar-width:none}
+.tool{display:flex;align-items:center;gap:7px;height:28px;padding:0 9px;border:0;border-radius:6px;background:none;color:var(--t2);font-size:12px;white-space:nowrap;flex:none}
+.tool:hover{background:var(--hover);color:var(--ts)}
+.tool[aria-expanded=true],.tool[aria-pressed=true]{background:var(--act);color:var(--ts)}
+.tool.off{opacity:.5;pointer-events:none}
+.rule{width:1px;height:18px;margin:0 6px;background:var(--line2);flex:none}
+.sheet{flex:1;min-height:0;overflow:auto;background:var(--page);padding:26px 20px 110px}
+.doc{max-width:960px;margin:0 auto;font:17px/1.6 Georgia,serif}
+.doc h1{font:700 34px/1.2 'Trebuchet MS',sans-serif;margin:0 0 14px;color:#8fb4e8}
+.doc h2{font:700 23px/1.2 'Trebuchet MS',sans-serif;color:#4fc1ff;border-bottom:1px solid var(--line2);padding-bottom:8px;margin:0 0 12px}
+.doc p{margin:0 0 14px}
+/* Canvas */
+.canvas{position:relative;height:440px;border:1px solid var(--line2);border-radius:8px;background:#1f1f20;overflow:hidden;font:14px/1.4 var(--ui);touch-action:none;user-select:none}
+.canvas.draw{cursor:crosshair}
+.canvas.erase{cursor:cell}
+.canvas svg.ink,.canvas svg.links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.links .hit{stroke:transparent;stroke-width:14;fill:none;pointer-events:stroke;cursor:pointer}
+.links text{font:12px var(--ui);fill:var(--t2)}
+.shape{position:absolute;cursor:move;--c:#9a9a9a}
+.canvas.draw .shape,.canvas.draw .hit{pointer-events:none}
+.shape>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.shape .txt{position:absolute;inset:0;display:grid;place-items:center;padding:8px 12px;text-align:center;outline:0;color:var(--t);overflow-wrap:anywhere}
+.shape.edit .txt{cursor:text;user-select:text}
+.shape.uml .txt{display:block;padding:0}
+.shape.uml .txt{text-align:left;place-items:stretch}
+.uml .cl{font-weight:600;text-align:center;padding:6px 8px;height:32px}
+.uml .sec{text-align:left;padding:6px 10px;font:12.5px/1.5 Consolas,monospace;color:var(--t2)}
+.shape.actor .txt,.shape.below .txt{inset:100% -20px auto;padding:2px 0}
+.shape.sel::after{content:"";position:absolute;inset:-4px;border:1.5px solid var(--acc);border-radius:4px;pointer-events:none}
+.dot{position:absolute;width:11px;height:11px;margin:-5.5px;border-radius:50%;background:#1f1f20;border:2px solid var(--acc);cursor:crosshair;opacity:0;z-index:3}
+.shape:hover .dot,.shape.sel .dot{opacity:1}
+.canvas.draw .dot{display:none}
+.size{position:absolute;right:-8px;bottom:-8px;width:11px;height:11px;border-radius:2px;background:var(--acc);cursor:nwse-resize;display:none;z-index:4}
+.shape.sel .size{display:block}
+.bar{position:absolute;z-index:20;display:flex;align-items:center;gap:4px;padding:5px;border:1px solid var(--line2);border-radius:8px;background:var(--raised);box-shadow:0 10px 26px rgba(0,0,0,.45);font:12px var(--ui);cursor:default;white-space:nowrap}
+.bar button{height:26px;min-width:26px;padding:0 6px;border:0;border-radius:5px;background:none;color:var(--t2);display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.bar button:hover{background:var(--act);color:var(--ts)}
+.bar button[aria-pressed=true]{background:var(--act);color:var(--ts)}
+.bar .sep{width:1px;height:18px;background:var(--line2);margin:0 3px}
+.bar .c{min-width:16px;width:16px;height:16px;padding:0;border-radius:50%;margin:0 2px}
+.bar .c[aria-pressed=true]{box-shadow:0 0 0 2px var(--raised),0 0 0 3.5px var(--acc)}
+.drawbar{left:50%;bottom:12px;transform:translateX(-50%);max-width:calc(100% - 16px);overflow-x:auto;scrollbar-width:none}
+.big .drawbar{bottom:18px}
+.canvas.big{position:fixed;inset:80px 0 0;height:auto!important;border-radius:0;z-index:30;border-width:0}
+/* Menu Formes */
+.menu{position:fixed;z-index:60;width:348px;max-width:calc(100vw - 16px);max-height:calc(100vh - 150px);overflow-y:auto;padding:10px;border:1px solid var(--line2);border-radius:8px;background:var(--raised);box-shadow:0 14px 36px rgba(0,0,0,.5)}
+.menu[hidden]{display:none}
+.field{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;background:var(--ctl);color:var(--t3)}
+.field input{flex:1;min-width:0;border:0;background:none;color:var(--ts);font:inherit;outline:0}
+.menu h3{margin:14px 0 6px;font:400 12px var(--ui);color:var(--t3)}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:3px}
+.grid button{display:grid;place-items:center;height:48px;padding:0;border:0;border-radius:6px;background:none;color:var(--t2);touch-action:none;cursor:grab}
+.grid button:hover{background:var(--act);color:var(--ts)}
+.grid svg{width:34px;height:28px;overflow:visible;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.none{color:var(--t3);font-size:12px;line-height:1.5}
+.tip{height:18px;margin-top:8px;color:var(--t3);font-size:12px}
+.ghost{position:fixed;z-index:90;pointer-events:none;width:54px;height:44px;margin:-22px 0 0 -27px;color:var(--acc);opacity:.9}
+.ghost svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.6;overflow:visible}
+.frame{position:absolute;border:1px dashed var(--acc);background:rgba(132,180,255,.08);pointer-events:none;z-index:10}
+.switch{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:80;display:flex;gap:2px;padding:4px;border-radius:10px;background:#f4f2ed;box-shadow:0 10px 30px rgba(0,0,0,.5);max-width:calc(100vw - 16px);overflow-x:auto}
+.switch button{border:0;border-radius:7px;background:none;color:#333;height:30px;padding:0 12px;font-size:12px;white-space:nowrap}
+.switch button[aria-pressed=true]{background:#252526;color:#fff}
+.say{position:fixed;left:50%;top:94px;transform:translateX(-50%);z-index:85;padding:7px 12px;border-radius:7px;background:#303033;border:1px solid var(--line2);color:var(--ts);opacity:0;transition:opacity .15s;pointer-events:none}
+.say.on{opacity:1}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="head">Cours<span>›</span><b id="name">Diagrammes.html</b></div>
+  <div class="ribbon" role="toolbar" aria-label="Insertion" id="ribbon"></div>
+  <div class="sheet"><div class="doc">
+    <h2 id="title"></h2><p id="lead"></p>
+    <div class="canvas" id="cv" tabindex="-1"><svg class="links" id="links"></svg><svg class="ink" id="ink"></svg></div>
+  </div></div>
+</div>
+<div class="menu" id="menu" hidden></div>
+<div class="say" id="say" role="status"></div>
+<div class="switch" role="group" aria-label="Exemples de la maquette" id="scenes"></div>
+<script>
+/* Maquette « Formes, UML et dessin » : seulement pour juger l'usage, rien n'est relié à l'app. */
+const $ = (s, r = document) => r.querySelector(s)
+const COLORS = ['#9a9a9a', '#4a8fe7', '#3fb9a8', '#57ab5a', '#d4b13a', '#e0823d', '#ef4444', '#a371f7']
+const svgNS = 'http://www.w3.org/2000/svg'
+const G = (body) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`
+const I = {
+  text: '<path d="M4 6V4h16v2M12 4v16M9 20h6"/>', list: '<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>',
+  canvas: '<rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h4a3 3 0 0 1 3 3v4"/>',
+  shapes: '<path d="M12 3l4.5 7.5h-9z"/><circle cx="7" cy="17" r="4"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1"/>',
+  pen: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19zM14.5 6.5l3 3"/>', hl: '<path d="M9 15l-3-3 9-8 5 5-8 9zM6 12l-2 6 6-2M3 21h18"/>',
+  erase: '<path d="M8 20l-4.5-4.5a1.5 1.5 0 0 1 0-2L13 4l7 7-9 9zM8 9l7 7M8 20h12"/>', sel: '<path d="M5 3l14 8-6 2-2 6z"/>',
+  magic: '<path d="M5 19L15 9M17 3v4M15 5h4M19 12v3M17.5 13.5h3M9 3v3M7.5 4.5h3"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  bin: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', save: '<path d="M6 4h12v16l-6-4.5L6 20zM12 7.5v5M9.5 10h5"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', undo: '<path d="M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>', dash: '<path d="M3 12h4M10 12h4M17 12h4"/>', fill: '<rect x="4" y="4" width="16" height="16" rx="2" fill="currentColor" fill-opacity=".35"/>'
+}
+
+/* ---- Bibliothèque : chaque forme donne son tracé pour une taille ---- */
+const P = {
+  rect: (w, h) => `M0 0H${w}V${h}H0Z`,
+  round: (w, h) => { const r = Math.min(14, w / 4, h / 4); return `M${r} 0H${w - r}Q${w} 0 ${w} ${r}V${h - r}Q${w} ${h} ${w - r} ${h}H${r}Q0 ${h} 0 ${h - r}V${r}Q0 0 ${r} 0Z` },
+  ellipse: (w, h) => `M0 ${h / 2}A${w / 2} ${h / 2} 0 1 1 ${w} ${h / 2}A${w / 2} ${h / 2} 0 1 1 0 ${h / 2}Z`,
+  tri: (w, h) => `M${w / 2} 0L${w} ${h}H0Z`,
+  diamond: (w, h) => `M${w / 2} 0L${w} ${h / 2}L${w / 2} ${h}L0 ${h / 2}Z`,
+  hexa: (w, h) => `M${w * .22} 0H${w * .78}L${w} ${h / 2}L${w * .78} ${h}H${w * .22}L0 ${h / 2}Z`,
+  star: (w, h) => { let d = ''; for (let k = 0; k < 10; k++) { const r = k % 2 ? .21 : .5, a = -Math.PI / 2 + k * Math.PI / 5; d += (k ? 'L' : 'M') + (w * (.5 + r * Math.cos(a))).toFixed(1) + ' ' + (h * (.5 + r * Math.sin(a))).toFixed(1) } return d + 'Z' },
+  arrow: (w, h) => `M0 ${h * .28}H${w * .62}V0L${w} ${h / 2}L${w * .62} ${h}V${h * .72}H0Z`,
+  bubble: (w, h) => `M10 0H${w - 10}Q${w} 0 ${w} 10V${h * .68}Q${w} ${h * .78} ${w - 10} ${h * .78}H${w * .42}L${w * .2} ${h}L${w * .24} ${h * .78}H10Q0 ${h * .78} 0 ${h * .68}V10Q0 0 10 0Z`,
+  cloud: (w, h) => `M${w * .25} ${h * .88}C${-w * .04} ${h * .92} ${-w * .04} ${h * .46} ${w * .19} ${h * .44}C${w * .17} ${h * .08} ${w * .52} ${-h * .02} ${w * .6} ${h * .25}C${w * .8} ${h * .1} ${w * .95} ${h * .3} ${w * .87} ${h * .47}C${w * 1.04} ${h * .54} ${w * 1.02} ${h * .9} ${w * .78} ${h * .88}Z`,
+  para: (w, h) => `M${w * .18} 0H${w}L${w * .82} ${h}H0Z`,
+  pill: (w, h) => { const r = Math.min(h / 2, w / 2); return `M${r} 0H${w - r}A${r} ${r} 0 0 1 ${w - r} ${h}H${r}A${r} ${r} 0 0 1 ${r} 0Z` },
+  db: (w, h) => { const r = h * .14; return `M0 ${r}A${w / 2} ${r} 0 0 1 ${w} ${r}V${h - r}A${w / 2} ${r} 0 0 1 0 ${h - r}ZM0 ${r}A${w / 2} ${r} 0 0 0 ${w} ${r}` },
+  docu: (w, h) => `M0 0H${w}V${h * .84}Q${w * .75} ${h * .68} ${w / 2} ${h * .84}T0 ${h * .84}Z`,
+  sub: (w, h) => `M0 0H${w}V${h}H0ZM10 0V${h}M${w - 10} 0V${h}`,
+  klass: (w, h) => `M0 0H${w}V${h}H0ZM0 32H${w}M0 ${32 + (h - 32) / 2}H${w}`,
+  iface: (w, h) => `M0 0H${w}V${h}H0ZM0 46H${w}`,
+  actor: (w, h) => `M${w / 2 - h * .13} ${h * .15}a${h * .13} ${h * .13} 0 1 0 ${h * .26} 0a${h * .13} ${h * .13} 0 1 0 ${-h * .26} 0M${w / 2} ${h * .28}V${h * .64}M${w * .12} ${h * .4}H${w * .88}M${w / 2} ${h * .64}L${w * .15} ${h}M${w / 2} ${h * .64}L${w * .85} ${h}`,
+  pack: (w, h) => `M0 16V0H${w * .42}V16H${w}V${h}H0V16H${w * .42}`,
+  note: (w, h) => `M0 0H${w - 16}L${w} 16V${h}H0ZM${w - 16} 0V16H${w}`,
+  comp: (w, h) => `M0 0H${w}V${h}H0ZM${w - 30} 9H${w - 10}V27H${w - 30}ZM${w - 35} 13H${w - 25}M${w - 35} 22H${w - 25}`,
+  life: (w, h) => `M0 0H${w}V34H0ZM${w / 2} 34V${h}`,
+  start: (w, h) => P.ellipse(w, h),
+  end: (w, h) => P.ellipse(w, h) + `M${w * .22} ${h / 2}A${w * .28} ${h * .28} 0 1 0 ${w * .78} ${h / 2}A${w * .28} ${h * .28} 0 1 0 ${w * .22} ${h / 2}Z`
+}
+const LIB = [
+  ['De base', [['rect', 'Rectangle', 130, 70], ['round', 'Rectangle arrondi', 130, 70], ['ellipse', 'Ellipse', 130, 80], ['tri', 'Triangle', 110, 95], ['diamond', 'Losange', 130, 90], ['hexa', 'Hexagone', 130, 80], ['star', 'Étoile', 100, 95], ['arrow', 'Flèche pleine', 130, 66], ['bubble', 'Bulle', 140, 90], ['cloud', 'Nuage', 140, 95]]],
+  ['Organigramme', [['pill', 'Début / fin', 130, 46], ['rect', 'Action', 140, 60], ['diamond', 'Condition', 150, 96], ['para', 'Entrée / sortie', 150, 60], ['db', 'Base de données', 100, 96], ['docu', 'Document', 130, 80], ['sub', 'Sous-programme', 150, 60]]],
+  ['UML', [['klass', 'Classe', 170, 140], ['iface', 'Interface', 170, 110], ['actor', 'Acteur', 46, 84], ['ellipse', 'Cas d’utilisation', 150, 66], ['pack', 'Paquet', 170, 110], ['comp', 'Composant', 150, 70], ['note', 'Note', 140, 76], ['life', 'Ligne de vie', 110, 260], ['start', 'État initial', 24, 24], ['end', 'État final', 30, 30]]]
+]
+const LINKS = [['plain', 'Trait'], ['arrow', 'Flèche'], ['inherit', 'Héritage'], ['realize', 'Réalisation'], ['depend', 'Dépendance'], ['aggr', 'Agrégation'], ['compo', 'Composition']]
+const DEF_TEXT = { klass: 'Classe', iface: 'Interface', actor: 'Acteur', life: 'objet : Classe' }
+
+/* ---- État ---- */
+let S = { shapes: [], links: [], ink: [] }, undo = [], sel = null, mode = 'select', nid = 1, big = false, inkSel = []
+const pen = { color: '#4fc1ff', w: 3, fix: false }
+let mine = [], scene = 0
+const snap = () => { undo.push(JSON.stringify(S)); if (undo.length > 60) undo.shift() }
+const doUndo = () => { if (!undo.length) return; S = JSON.parse(undo.pop()); sel = null; inkSel = []; render() }
+const say = (t) => { const e = $('#say'); e.textContent = t; e.classList.add('on'); clearTimeout(say.t); say.t = setTimeout(() => e.classList.remove('on'), 1800) }
+const cv = $('#cv')
+const at = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left - 1, y: e.clientY - r.top - 1 } }
+const byId = (id) => S.shapes.find((s) => s.id === id)
+const add = (type, x, y, w, h, o = {}) => { const s = { id: nid++, type, x, y, w, h, c: '#4a8fe7', fill: true, dash: false, sw: 2, text: DEF_TEXT[type] || '', a: '+ attribut : type', m: '+ méthode()', ...o }; S.shapes.push(s); return s }
+const link = (a, as, b, bs, kind = 'arrow', o = {}) => S.links.push({ id: nid++, a, as, b, bs, kind, c: '#9a9a9a', ...o })
+
+/* ---- Rendu ---- */
+const SIDES = { top: [.5, 0], right: [1, .5], bottom: [.5, 1], left: [0, .5] }
+const NORM = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] }
+const pt = (s, side) => [s.x + s.w * SIDES[side][0], s.y + s.h * SIDES[side][1]]
+function head(kind, x, y, n, c) {
+  const a = Math.atan2(n[1], n[0]), T = `transform="translate(${x} ${y}) rotate(${a * 180 / Math.PI})"`, bg = '#1f1f20'
+  if (kind === 'arrow' || kind === 'depend') return `<path ${T} d="M11 -6L0 0L11 6" fill="none" stroke="${c}" stroke-width="2"/>`
+  if (kind === 'inherit' || kind === 'realize') return `<path ${T} d="M0 0L15 -9V9Z" fill="${bg}" stroke="${c}" stroke-width="2"/>`
+  if (kind === 'aggr' || kind === 'compo') return `<path ${T} d="M0 0L11 -6L22 0L11 6Z" fill="${kind === 'compo' ? c : bg}" stroke="${c}" stroke-width="2"/>`
+  return ''
+}
+function curve(l) {
+  const A = byId(l.a), B = byId(l.b); if (!A || !B) return null
+  const [x1, y1] = pt(A, l.as), [x2, y2] = pt(B, l.bs), n1 = NORM[l.as], n2 = NORM[l.bs]
+  const k = Math.max(24, Math.min(90, Math.hypot(x2 - x1, y2 - y1) / 2))
+  return { x1, y1, x2, y2, n1, n2, d: `M${x1} ${y1}C${x1 + n1[0] * k} ${y1 + n1[1] * k} ${x2 + n2[0] * k} ${y2 + n2[1] * k} ${x2} ${y2}` }
+}
+const smooth = (p) => { if (p.length < 3) return 'M' + p.map((q) => q.join(' ')).join('L'); let d = `M${p[0][0]} ${p[0][1]}`; for (let i = 1; i < p.length - 1; i++) { const mx = (p[i][0] + p[i + 1][0]) / 2, my = (p[i][1] + p[i + 1][1]) / 2; d += `Q${p[i][0]} ${p[i][1]} ${mx.toFixed(1)} ${my.toFixed(1)}` } const l = p[p.length - 1]; return d + `L${l[0]} ${l[1]}` }
+const inkPath = (k) => k.d || smooth(k.p)
+function render() {
+  cv.className = 'canvas' + (mode !== 'select' ? ' draw' : '') + (mode === 'erase' ? ' erase' : '') + (big ? ' big' : '')
+  cv.querySelectorAll('.shape,.bar').forEach((e) => e.remove())
+  $('#links').innerHTML = S.links.map((l) => {
+    const q = curve(l); if (!q) return ''
+    const dash = l.kind === 'realize' || l.kind === 'depend' ? ' stroke-dasharray="7 5"' : '', on = sel && sel.link === l.id
+    return `<g data-l="${l.id}"><path d="${q.d}" fill="none" stroke="${on ? '#84b4ff' : l.c}" stroke-width="2"${dash}/>${head(l.kind, q.x2, q.y2, q.n2, on ? '#84b4ff' : l.c)}<path class="hit" d="${q.d}"/>` +
+      (l.ta ? `<text x="${q.x1 + q.n1[0] * 12 + 7}" y="${q.y1 + q.n1[1] * 18 + (q.n1[0] ? -6 : 4)}">${l.ta}</text>` : '') + (l.tb ? `<text x="${q.x2 + q.n2[0] * 32 + 7}" y="${q.y2 + q.n2[1] * 20 + (q.n2[0] ? -6 : 4)}">${l.tb}</text>` : '') + '</g>'
+  }).join('')
+  $('#ink').innerHTML = S.ink.map((k, i) => `<path d="${inkPath(k)}" ${k.x || k.y ? `transform="translate(${k.x || 0} ${k.y || 0})"` : ''} fill="none" stroke="${k.c}" stroke-width="${k.w}" stroke-opacity="${k.hl ? .35 : 1}" stroke-linecap="round" stroke-linejoin="round"${inkSel.includes(i) ? ' style="filter:drop-shadow(0 0 3px #84b4ff)"' : ''}/>`).join('')
+  for (const s of S.shapes) {
+    const e = document.createElement('div'), on = sel && sel.shape === s.id
+    const uml = s.type === 'klass' || s.type === 'iface'
+    e.className = 'shape' + (on ? ' sel' : '') + (uml ? ' uml' : '') + (['actor', 'start', 'end'].includes(s.type) ? ' below' : '') + (on && sel.edit ? ' edit' : '')
+    e.dataset.s = s.id
+    e.style.cssText = `left:${s.x}px;top:${s.y}px;width:${s.w}px;height:${s.h}px;--c:${s.c}`
+    const open = s.type === 'actor', solid = s.type === 'start'
+    const d = s.custom ? '' : P[s.type](s.w, s.h)
+    e.innerHTML = s.custom
+      ? `<svg viewBox="0 0 ${s.vw} ${s.vh}" preserveAspectRatio="none">${s.custom.map((k) => `<path d="${k.d}" fill="none" stroke="${s.keep ? k.c : s.c}" stroke-width="${k.w}" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`).join('')}</svg>`
+      : `<svg><path d="${d}" fill="${open || !s.fill ? 'none' : s.c}" fill-opacity="${solid ? 1 : .16}" stroke="${s.c}" stroke-width="${s.sw}" stroke-linejoin="round" stroke-linecap="round"${s.dash ? ' stroke-dasharray="8 6"' : ''}/></svg>`
+    const edit = on && sel.edit ? 'contenteditable="plaintext-only"' : ''
+    e.innerHTML += uml
+      ? `<div class="txt"><div class="cl" ${edit} data-k="text" style="${s.type === 'iface' ? 'height:46px;line-height:1.2' : ''}">${s.type === 'iface' ? '<span style="font-size:11px;opacity:.7">«interface»</span><br>' : ''}${s.text}</div>` + (s.type === 'klass' ? `<div class="sec" style="height:${(s.h - 32) / 2}px" ${edit} data-k="a">${s.a}</div><div class="sec" ${edit} data-k="m">${s.m}</div>` : `<div class="sec" ${edit} data-k="m">${s.m}</div>`) + '</div>'
+      : `<div class="txt" ${edit} data-k="text" style="${s.type === 'tri' ? 'padding-top:34%' : s.type === 'life' ? 'height:34px;bottom:auto;padding:4px' : s.type === 'pack' ? 'padding-top:20px' : s.type === 'bubble' ? 'bottom:22%' : ''}">${s.text}</div>`
+    if (!edit) for (const side in SIDES) e.innerHTML += `<i class="dot" data-side="${side}" style="left:${SIDES[side][0] * 100}%;top:${SIDES[side][1] * 100}%"></i>`
+    e.innerHTML += '<i class="size"></i>'
+    cv.appendChild(e)
+  }
+  if (mode === 'select' && sel) selectionBar()
+  if (mode === 'select' && inkSel.length) inkBar()
+  if (mode !== 'select' || big) drawBar()
+  $('#b-draw')?.setAttribute('aria-pressed', String(mode !== 'select'))
+}
+const B = (act, body, title, on) => `<button data-act="${act}" title="${title}" aria-label="${title}"${on === undefined ? '' : ` aria-pressed="${on}"`}>${body}</button>`
+const dots = (cur) => COLORS.map((c) => `<button class="c" data-act="c:${c}" style="background:${c}" aria-label="Couleur" aria-pressed="${c === cur}"></button>`).join('')
+function putBar(html, x, y, cls = '') {
+  const b = document.createElement('div'); b.className = 'bar ' + cls; b.innerHTML = html; cv.appendChild(b)
+  if (cls) return b
+  const W = cv.clientWidth, H = cv.clientHeight
+  b.style.left = Math.max(6, Math.min(x - b.offsetWidth / 2, W - b.offsetWidth - 6)) + 'px'
+  b.style.top = Math.max(6, Math.min(y, H - b.offsetHeight - 6)) + 'px'
+  return b
+}
+function selectionBar() {
+  if (sel.shape) {
+    const s = byId(sel.shape); if (!s) return
+    const above = s.y > 56
+    putBar(dots(s.c) + '<i class="sep"></i>' + B('fill', G(I.fill), 'Fond', s.fill) + B('dash', G(I.dash), 'Tirets', s.dash) + B('sw', s.sw + ' px', 'Épaisseur') + '<i class="sep"></i>' + B('dup', G(I.copy), 'Dupliquer') + B('mine', G(I.save), 'Ajouter à Mes formes') + B('del', G(I.bin), 'Supprimer'), s.x + s.w / 2, above ? s.y - 52 : s.y + s.h + 16)
+  } else {
+    const l = S.links.find((q) => q.id === sel.link), q = l && curve(l); if (!q) return
+    putBar(LINKS.map(([k, n]) => `<button data-act="k:${k}" title="${n}" aria-label="${n}" aria-pressed="${l.kind === k}"><svg width="30" height="18" viewBox="0 0 30 18" fill="none"><path d="M2 9H${k === 'plain' ? 28 : 26}" stroke="currentColor" stroke-width="1.8"${k === 'realize' || k === 'depend' ? ' stroke-dasharray="4 3"' : ''}/>${k === 'plain' ? '' : `<g transform="translate(28 9) scale(.62) rotate(180)">${head(k, 0, 0, [1, 0], 'currentColor').replaceAll('#1f1f20', '#252526')}</g>`}</svg></button>`).join('') + '<i class="sep"></i>' + B('card', '0..*', 'Multiplicités') + B('flip', '⇄', 'Inverser le sens') + B('del', G(I.bin), 'Supprimer'), (q.x1 + q.x2) / 2, freeY((q.x1 + q.x2) / 2, (q.y1 + q.y2) / 2))
+  }
+}
+// Barre d'un lien : à l'endroit le plus proche qui ne cache aucune forme
+function freeY(x, y) {
+  let best = [1e9, 8]
+  for (let t = 8; t < cv.clientHeight - 46; t += 6) {
+    const over = S.shapes.reduce((n, s) => n + Math.max(0, Math.min(s.x + s.w, x + 215) - Math.max(s.x, x - 215)) * Math.max(0, Math.min(s.y + s.h, t + 40) - Math.max(s.y, t)), 0)
+    const cost = over * 2 + Math.abs(t + 19 - y) + (Math.abs(t + 19 - y) < 30 ? 60 : 0)
+    if (cost < best[0]) best = [cost, t]
+  }
+  return best[1]
+}
+function inkBar() {
+  const r = inkBox(inkSel)
+  putBar(dots('') + '<i class="sep"></i>' + B('mine', G(I.save) + 'Ajouter à Mes formes', 'Ajouter à Mes formes') + B('del', G(I.bin), 'Supprimer'), r.x + r.w / 2, r.y > 56 ? r.y - 50 : r.y + r.h + 12)
+}
+function drawBar() {
+  putBar(B('m:select', G(I.sel), 'Sélection', mode === 'select') + B('m:pen', G(I.pen), 'Crayon', mode === 'pen') + B('m:hl', G(I.hl), 'Surligneur', mode === 'hl') + B('m:erase', G(I.erase), 'Gomme', mode === 'erase') + '<i class="sep"></i>' +
+    ['#e6e4df', '#4fc1ff', '#57ab5a', '#d4b13a', '#ef4444', '#a371f7'].map((c) => `<button class="c" data-act="p:${c}" style="background:${c}" aria-label="Couleur" aria-pressed="${c === pen.color}"></button>`).join('') + '<i class="sep"></i>' +
+    [2, 3, 6].map((w) => `<button data-act="w:${w}" aria-label="Épaisseur ${w}" title="Épaisseur ${w}" aria-pressed="${pen.w === w}"><svg width="18" height="18"><circle cx="9" cy="9" r="${w * .8 + 1}" fill="currentColor"/></svg></button>`).join('') + '<i class="sep"></i>' +
+    B('fix', G(I.magic) + 'Redresser', 'Transformer un tracé en forme nette', pen.fix) + B('undo', G(I.undo), 'Annuler (Ctrl+Z)') + B('big', G(I.full), big ? 'Réduire' : 'Agrandir', big) + B('done', 'Terminer', 'Terminer'), 0, 0, 'drawbar')
+}
+const inkBox = (ids) => { const $k = $('#ink').children; let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const i of ids) { const r = $k[i].getBBox(), k = S.ink[i], x = r.x + (k.x || 0), y = r.y + (k.y || 0); a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x + r.width); d = Math.max(d, y + r.height) } return { x: a, y: b, w: c - a, h: d - b } }
+
+/* ---- Redresser : ligne, rectangle, ellipse ou triangle ---- */
+function straighten(p) {
+  const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]), x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, h = Math.max(...ys) - y
+  const len = p.reduce((s, q, i) => i ? s + Math.hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]) : 0, 0), [a, b] = [p[0], p[p.length - 1]], gap = Math.hypot(a[0] - b[0], a[1] - b[1])
+  if (gap > len * .9) return { line: [a, b] }
+  if (gap > len * .25 || w < 18 || h < 18) return null
+  // Aire du tracé comparée à sa boîte : rectangle ≈ 1, ellipse ≈ 0,79, triangle ≈ 0,5
+  let area = 0; p.forEach((q, i) => { const n = p[(i + 1) % p.length]; area += q[0] * n[1] - n[0] * q[1] }); const r = Math.abs(area / 2) / (w * h)
+  return { type: r > .89 ? 'rect' : r > .66 ? 'ellipse' : 'tri', x, y, w, h }
+}
+
+/* ---- Gestes sur le canvas ---- */
+let g = null
+cv.addEventListener('pointerdown', (e) => {
+  if (e.button || e.target.closest('.bar')) return
+  const p = at(e), el = e.target.closest('.shape')
+  if (mode !== 'select') {
+    cv.setPointerCapture(e.pointerId); snap()
+    if (mode === 'erase') { g = { t: 'erase' }; eraseAt(p); return }
+    const k = { p: [[p.x, p.y]], c: pen.color, w: mode === 'hl' ? 16 : pen.w, hl: mode === 'hl' }
+    S.ink.push(k); g = { t: 'ink', k }; return
+  }
+  if (e.target.isContentEditable) return
+  if (e.target.classList.contains('dot')) { g = { t: 'link', a: +el.dataset.s, as: e.target.dataset.side }; cv.setPointerCapture(e.pointerId); e.preventDefault(); return }
+  const hit = e.target.closest('[data-l]')
+  if (hit) { sel = { link: +hit.dataset.l }; inkSel = []; render(); return }
+  if (el) {
+    const s = byId(+el.dataset.s)
+    if (!(sel && sel.shape === s.id && sel.edit)) sel = { shape: s.id }
+    inkSel = []
+    g = { t: e.target.classList.contains('size') ? 'size' : 'move', s, x: p.x, y: p.y, o: { ...s }, done: false }
+    cv.setPointerCapture(e.pointerId); render(); return
+  }
+  // Traits dessinés : clic dessus, sinon cadre de sélection
+  const i = strokeAt(p)
+  sel = null
+  if (i >= 0) { if (!inkSel.includes(i)) inkSel = [i]; g = { t: 'inkmove', x: p.x, y: p.y, o: inkSel.map((n) => [S.ink[n].x || 0, S.ink[n].y || 0]), done: false } } else { inkSel = []; g = { t: 'frame', ...p } }
+  cv.setPointerCapture(e.pointerId); render()
+})
+cv.addEventListener('pointermove', (e) => {
+  if (!g) return
+  const p = at(e)
+  if (g.t === 'ink') { const evs = e.getCoalescedEvents?.() ?? []; for (const ev of evs.length ? evs : [e]) { const q = at(ev), l = g.k.p[g.k.p.length - 1]; if (Math.hypot(q.x - l[0], q.y - l[1]) > 2) g.k.p.push([+q.x.toFixed(1), +q.y.toFixed(1)]) } render() }
+  else if (g.t === 'erase') eraseAt(p)
+  else if (g.t === 'move' || g.t === 'size') {
+    const dx = p.x - g.x, dy = p.y - g.y; if (!g.done && Math.hypot(dx, dy) < 3) return
+    if (!g.done) { const cur = JSON.stringify(S); undo.push(cur); g.done = true }
+    if (g.t === 'move') { g.s.x = Math.max(0, g.o.x + dx); g.s.y = Math.max(0, g.o.y + dy) } else { g.s.w = Math.max(20, g.o.w + dx); g.s.h = Math.max(20, g.o.h + dy) }
+    render()
+  } else if (g.t === 'inkmove') { if (!g.done) { snap(); g.done = true } inkSel.forEach((n, k) => { S.ink[n].x = g.o[k][0] + p.x - g.x; S.ink[n].y = g.o[k][1] + p.y - g.y }); render() }
+  else if (g.t === 'link') { const [x, y] = pt(byId(g.a), g.as); render(); $('#links').innerHTML += `<path d="M${x} ${y}L${p.x} ${p.y}" stroke="#84b4ff" stroke-width="2" stroke-dasharray="5 4" fill="none"/>` }
+  else if (g.t === 'frame') { let f = $('.frame', cv); if (!f) { f = document.createElement('div'); f.className = 'frame'; cv.appendChild(f) } f.style.cssText = `left:${Math.min(g.x, p.x)}px;top:${Math.min(g.y, p.y)}px;width:${Math.abs(p.x - g.x)}px;height:${Math.abs(p.y - g.y)}px` }
+})
+cv.addEventListener('pointerup', (e) => {
+  if (!g) return
+  const p = at(e), k = g; g = null
+  if (k.t === 'ink') {
+    if (pen.fix && !k.k.hl) {
+      const f = straighten(k.k.p)
+      if (f && f.line) k.k.p = f.line
+      else if (f) { S.ink.pop(); add(f.type, f.x, f.y, f.w, f.h, { c: k.k.c, fill: false, sw: k.k.w, text: '' }) }
+    }
+    render()
+  } else if (k.t === 'link') {
+    const o = document.elementFromPoint(e.clientX, e.clientY)?.closest('.shape')
+    if (o && +o.dataset.s !== k.a) {
+      const s = byId(+o.dataset.s), bs = Object.keys(SIDES).sort((a, b) => Math.hypot(pt(s, a)[0] - p.x, pt(s, a)[1] - p.y) - Math.hypot(pt(s, b)[0] - p.x, pt(s, b)[1] - p.y))[0]
+      snap(); link(k.a, k.as, s.id, bs, byId(k.a).type === 'klass' ? 'plain' : 'arrow'); sel = { link: S.links[S.links.length - 1].id }
+    }
+    render()
+  } else if (k.t === 'frame') {
+    $('.frame', cv)?.remove()
+    const x1 = Math.min(k.x, p.x), y1 = Math.min(k.y, p.y), x2 = Math.max(k.x, p.x), y2 = Math.max(k.y, p.y)
+    inkSel = S.ink.map((_, i) => i).filter((i) => { const b = inkBox([i]); return b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1 && x2 - x1 > 5 }); render()
+  }
+})
+cv.addEventListener('dblclick', (e) => {
+  const el = e.target.closest('.shape'); if (!el || mode !== 'select') return
+  sel = { shape: +el.dataset.s, edit: true }; snap(); render()
+  const t = e.target.closest('[data-k]')?.dataset.k || 'text', n = $(`.shape.sel [data-k="${t}"]`, cv); n.focus(); getSelection().selectAllChildren(n)
+})
+cv.addEventListener('input', (e) => { const k = e.target.dataset.k, s = sel && byId(sel.shape); if (s && k) s[k] = e.target.innerText.replace('«interface»', '').replace(/</g, '&lt;').trim().replace(/\n/g, '<br>') })
+const near = (k, p, r) => { const x = p.x - (k.x || 0), y = p.y - (k.y || 0); if (k.p.length < 3) { const [a, b] = [k.p[0], k.p[k.p.length - 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / l / l)); return Math.hypot(a[0] + t * (b[0] - a[0]) - x, a[1] + t * (b[1] - a[1]) - y) < r } return k.p.some((q) => Math.hypot(q[0] - x, q[1] - y) < r) }
+const strokeAt = (p) => { for (let i = S.ink.length - 1; i >= 0; i--) if (near(S.ink[i], p, 10)) return i; return -1 }
+const eraseAt = (p) => { const n = S.ink.length; S.ink = S.ink.filter((k) => !near(k, p, 10)); if (S.ink.length !== n) render() }
+cv.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]'); if (!b) return
+  const [act, v] = [b.dataset.act.split(':')[0], b.dataset.act.split(':').slice(1).join(':')], s = sel && byId(sel.shape), l = sel && S.links.find((q) => q.id === sel.link)
+  if (!['m', 'p', 'w', 'fix', 'undo', 'big', 'done', 'mine'].includes(act)) snap()
+  if (act === 'c') { if (s) { s.c = v; s.keep = false } inkSel.forEach((i) => (S.ink[i].c = v)) }
+  if (act === 'fill') s.fill = !s.fill
+  if (act === 'dash') s.dash = !s.dash
+  if (act === 'sw') s.sw = { 1: 2, 2: 3, 3: 5, 5: 1 }[s.sw] || 2
+  if (act === 'dup') { const n = { ...s, id: nid++, x: s.x + 18, y: s.y + 18 }; S.shapes.push(n); sel = { shape: n.id } }
+  if (act === 'del') removeSel()
+  if (act === 'k') l.kind = v
+  if (act === 'card') { const M = [['', ''], ['1', '0..*'], ['1', '1'], ['0..1', '1..*'], ['*', '*']], i = M.findIndex((m) => m[0] === (l.ta || '') && m[1] === (l.tb || '')); [l.ta, l.tb] = M[(i + 1) % M.length] }
+  if (act === 'flip') Object.assign(l, { a: l.b, b: l.a, as: l.bs, bs: l.as, ta: l.tb, tb: l.ta })
+  if (act === 'mine') saveMine(s)
+  if (act === 'm') { mode = v; sel = null; inkSel = [] }
+  if (act === 'p') { pen.color = v; if (mode === 'erase' || mode === 'select') mode = 'pen' }
+  if (act === 'w') { pen.w = +v; if (mode === 'erase' || mode === 'select') mode = 'pen' }
+  if (act === 'fix') { pen.fix = !pen.fix; if (pen.fix) say('Trace un rond, un rectangle ou une ligne') }
+  if (act === 'undo') return doUndo()
+  if (act === 'big') big = !big
+  if (act === 'done') { mode = 'select'; big = false }
+  render()
+})
+function removeSel() {
+  if (sel && sel.shape) { S.shapes = S.shapes.filter((q) => q.id !== sel.shape); S.links = S.links.filter((q) => q.a !== sel.shape && q.b !== sel.shape) }
+  if (sel && sel.link) S.links = S.links.filter((q) => q.id !== sel.link)
+  S.ink = S.ink.filter((_, i) => !inkSel.includes(i)); sel = null; inkSel = []
+}
+function saveMine(s) {
+  if (s) mine.push({ name: s.text.replace(/<[^>]*>/g, ' ') || 'Ma forme', shape: { ...s } })
+  else {
+    const b = inkBox(inkSel)
+    mine.push({ name: 'Dessin ' + (mine.length + 1), shape: { type: 'rect', keep: true, w: b.w, h: b.h, vw: b.w, vh: b.h, c: S.ink[inkSel[0]].c, text: '', custom: inkSel.map((i) => { const k = S.ink[i]; return { c: k.c, w: k.w, d: smooth(k.p.map(([x, y]) => [+(x + (k.x || 0) - b.x).toFixed(1), +(y + (k.y || 0) - b.y).toFixed(1)])) } }) } })
+  }
+  say('Ajouté à Mes formes'); if (!menu.hidden) openMenu()
+}
+addEventListener('keydown', (e) => {
+  if (e.target.isContentEditable || e.target.tagName === 'INPUT') { if (e.key === 'Escape') { e.target.blur(); sel = null; render(); closeMenu() } return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo() }
+  if (e.key === 'Delete' || e.key === 'Backspace') { if (sel || inkSel.length) { snap(); removeSel(); render() } }
+  if (e.key === 'Escape') { closeMenu(); if (mode !== 'select') mode = 'select'; else { sel = null; inkSel = []; big = false } render() }
+})
+
+/* ---- Ruban et menu Formes ---- */
+$('#ribbon').innerHTML = [['text', 'Texte'], ['list', 'Liste'], ['table', 'Tableau'], ['canvas', 'Canvas']].map(([i, n]) => `<button class="tool off" tabindex="-1">${G(I[i])}${n}</button>`).join('') +
+  '<i class="rule"></i>' + `<button class="tool" id="b-shapes" aria-haspopup="menu" aria-expanded="false">${G(I.shapes)}Formes</button><button class="tool" id="b-draw" aria-pressed="false">${G(I.pen)}Dessiner</button>`
+const menu = $('#menu')
+const pic = (type, w, h) => { const k = Math.min(32 / w, 26 / h), W = w * k, H = h * k; const d = ['klass', 'iface', 'comp', 'life', 'sub', 'pack', 'note', 'bubble', 'round'].includes(type) ? `<g transform="scale(${k})" stroke-width="${1.6 / k}"><path d="${P[type](w, h)}"/></g>` : `<path d="${P[type](W, H)}"${type === 'start' ? ' fill="currentColor"' : ''}/>`; return `<svg viewBox="${-(34 - W) / 2} ${-(28 - H) / 2} 34 28">${d}</svg>` }
+const minePic = (s) => s.custom ? `<svg viewBox="0 0 ${s.vw} ${s.vh}">${s.custom.map((k) => `<path d="${k.d}" stroke="${s.keep ? k.c : s.c}" vector-effect="non-scaling-stroke"/>`).join('')}</svg>` : pic(s.type, s.w, s.h)
+function openMenu(q = '') {
+  const b = $('#b-shapes').getBoundingClientRect()
+  menu.style.left = Math.max(8, Math.min(b.left, innerWidth - 356)) + 'px'; menu.style.top = b.bottom + 6 + 'px'; menu.hidden = false
+  $('#b-shapes').setAttribute('aria-expanded', 'true')
+  const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''), f = norm(q)
+  const secs = LIB.map(([t, items]) => [t, items.filter((i) => !f || norm(i[1] + ' ' + t).includes(f))]).filter((s) => s[1].length)
+  const body = secs.map(([t, items]) => `<h3>${t}</h3><div class="grid">${items.map(([ty, n, w, h]) => `<button data-add="${ty}" data-w="${w}" data-h="${h}" data-n="${n}" aria-label="${n}">${pic(ty, w, h)}</button>`).join('')}</div>`).join('') +
+    (f ? '' : '<h3>Mes formes</h3>' + (mine.length ? `<div class="grid">${mine.map((m, i) => `<button data-mine="${i}" data-n="${m.name}" aria-label="${m.name}">${minePic(m.shape)}</button>`).join('')}</div>` : '<div class="none">Vide. Sélectionne une forme ou un dessin, puis « Ajouter à Mes formes ».</div>'))
+  if (!$('.field', menu)) { menu.innerHTML = `<label class="field">${G(I.search)}<input placeholder="Chercher une forme" aria-label="Chercher une forme"></label><div class="in"></div><div class="tip">Clique, ou glisse dans la note</div>`; $('input', menu).oninput = (e) => openMenu(e.target.value) }
+  $('.in', menu).innerHTML = body || '<div class="none" style="padding:14px 0">Aucune forme</div>'
+}
+function closeMenu() { menu.hidden = true; menu.innerHTML = ''; $('#b-shapes').setAttribute('aria-expanded', 'false') }
+$('#b-shapes').onclick = () => (menu.hidden ? openMenu() : closeMenu())
+$('#b-draw').onclick = () => { closeMenu(); mode = mode === 'select' ? 'pen' : 'select'; sel = null; inkSel = []; render() }
+menu.addEventListener('pointerover', (e) => { const b = e.target.closest('[data-n]'); if (b) $('.tip', menu).textContent = b.dataset.n })
+function place(b, x, y) {
+  snap(); mode = 'select'
+  let s
+  if (b.dataset.mine) { const m = mine[b.dataset.mine].shape; s = { ...m, id: nid++, x: x - m.w / 2, y: y - m.h / 2 }; S.shapes.push(s) }
+  else s = add(b.dataset.add, x - b.dataset.w / 2, y - b.dataset.h / 2, +b.dataset.w, +b.dataset.h, b.dataset.n === 'Cas d’utilisation' ? { text: 'Cas d’utilisation' } : {})
+  s.x = Math.max(4, Math.min(s.x, cv.clientWidth - s.w - 4)); s.y = Math.max(4, Math.min(s.y, cv.clientHeight - s.h - 4))
+  sel = { shape: s.id }; inkSel = []; render()
+}
+menu.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('[data-n]'); if (!b) return
+  e.preventDefault(); const o = [e.clientX, e.clientY]; let ghost = null
+  const mv = (m) => { if (!ghost && Math.hypot(m.clientX - o[0], m.clientY - o[1]) > 5) { ghost = document.createElement('div'); ghost.className = 'ghost'; ghost.innerHTML = b.innerHTML; document.body.appendChild(ghost) } if (ghost) { ghost.style.left = m.clientX + 'px'; ghost.style.top = m.clientY + 'px' } }
+  const up = (m) => {
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up)
+    const p = at(m), inside = p.x > 0 && p.y > 0 && p.x < cv.clientWidth && p.y < cv.clientHeight && !menu.contains(document.elementFromPoint(m.clientX, m.clientY))
+    if (ghost) { ghost.remove(); if (inside) place(b, p.x, p.y) } else { place(b, cv.clientWidth / 2 + (nid % 5) * 14 - 28, cv.clientHeight / 2 + (nid % 4) * 14 - 20) }
+  }
+  addEventListener('pointermove', mv); addEventListener('pointerup', up)
+})
+addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('#b-shapes') && !e.target.closest('.canvas')) closeMenu() })
+
+/* ---- Exemples ---- */
+const circle = (x, y, rx, ry, n = 40, j = 2.5) => Array.from({ length: n + 1 }, (_, i) => { const a = -1.2 + (i / n) * 6.6; return [+(x + (rx + Math.sin(i * 1.7) * j) * Math.cos(a)).toFixed(1), +(y + (ry + Math.cos(i * 1.3) * j) * Math.sin(a)).toFixed(1)] })
+const zig = (x1, y1, x2, y2, amp = 3, n = 24) => Array.from({ length: n + 1 }, (_, i) => [+(x1 + (x2 - x1) * i / n).toFixed(1), +(y1 + (y2 - y1) * i / n + Math.sin(i * .9) * amp).toFixed(1)])
+const SCENES = [
+  ['Formes', 'Formes et flèches', 'Une forme se pose comme une carte : on la déplace, on l’agrandit, on tire une flèche depuis un de ses points. Double-clic pour écrire dedans.', () => {
+    const a = add('pill', 56, 28, 140, 46, { text: 'Début', c: '#57ab5a' }), b = add('para', 46, 118, 160, 60, { text: 'Lire n' }), c = add('diamond', 41, 224, 170, 100, { text: 'n pair ?', c: '#d4b13a' })
+    const d = add('rect', 300, 244, 150, 60, { text: 'n ← n / 2' }), e = add('rect', 51, 366, 150, 54, { text: 'n ← 3n + 1' }), f = add('db', 560, 226, 104, 96, { text: 'Résultats', c: '#a371f7' })
+    const h = add('cloud', 520, 40, 170, 112, { text: 'Serveur', c: '#3fb9a8' })
+    link(a.id, 'bottom', b.id, 'top'); link(b.id, 'bottom', c.id, 'top'); link(c.id, 'right', d.id, 'left', 'arrow', { ta: 'oui' }); link(c.id, 'bottom', e.id, 'top', 'arrow', { ta: 'non' }); link(d.id, 'right', f.id, 'left'); link(f.id, 'top', h.id, 'bottom', 'depend'); sel = { shape: d.id }
+  }],
+  ['UML', 'Diagramme de classes', 'Clic sur un lien : héritage, réalisation, agrégation, composition, multiplicités. Double-clic dans un compartiment pour l’écrire.', () => {
+    const a = add('klass', 60, 60, 180, 140, { text: 'Client', a: '- nom : String<br>- email : String', m: '+ ouvrir() : Compte', c: '#3fb9a8' }), b = add('klass', 400, 50, 190, 150, { text: 'Compte', a: '# solde : double<br>- numéro : int', m: '+ déposer(m)<br>+ retirer(m)' })
+    const c = add('klass', 300, 286, 170, 124, { text: 'CompteÉpargne', a: '- taux : double', m: '+ intérêts()' }), d = add('klass', 530, 286, 170, 124, { text: 'CompteCourant', a: '- découvert : double', m: '+ retirer(m)' }), n = add('note', 60, 300, 160, 78, { text: 'Solde jamais négatif', c: '#d4b13a' })
+    link(a.id, 'right', b.id, 'left', 'plain', { ta: '1', tb: '0..*' }); link(c.id, 'top', b.id, 'bottom', 'inherit'); link(d.id, 'top', b.id, 'bottom', 'inherit'); link(n.id, 'right', c.id, 'left', 'depend'); sel = { link: S.links[1].id }
+  }],
+  ['Dessin', 'Dessin à main levée', 'Crayon, surligneur, gomme. « Redresser » change un rond ou un rectangle tracé à la main en forme nette. « Agrandir » dessine en plein écran.', () => {
+    add('round', 80, 90, 160, 80, { text: 'Routeur' }); add('round', 430, 90, 160, 80, { text: 'Pare-feu', c: '#ef4444' })
+    S.ink.push({ p: zig(250, 130, 420, 130), c: '#4fc1ff', w: 3 }, { p: [[404, 116], [412, 123], [422, 130], [412, 138], [402, 146]], c: '#4fc1ff', w: 3 }, { p: circle(510, 130, 112, 66), c: '#d4b13a', w: 3 }, { p: zig(112, 130, 208, 131, 1), c: '#d4b13a', w: 16, hl: true })
+    mode = 'pen'
+  }],
+  ['Mes formes', 'Formes personnelles', 'Un dessin ou une forme réglée s’ajoute à « Mes formes » et se repose partout, dans toutes les notes.', () => {
+    S.ink.push({ p: circle(650, 110, 34, 34, 30, 1), c: '#d4b13a', w: 4 }, { p: zig(650, 146, 650, 230, 0, 6), c: '#d4b13a', w: 4 }, { p: zig(650, 206, 676, 206, 0, 4), c: '#d4b13a', w: 4 }, { p: zig(650, 228, 670, 228, 0, 4), c: '#d4b13a', w: 4 })
+    add('hexa', 575, 290, 150, 90, { text: 'Micro-service', c: '#a371f7', dash: true }); inkSel = [0, 1, 2, 3]
+    render(); mine = []; saveMine(); mine[0].name = 'Clé'; saveMine(S.shapes[0]); $('#say').classList.remove('on'); setTimeout(() => openMenu(), 0)
+  }]
+]
+function go(i) {
+  scene = i; S = { shapes: [], links: [], ink: [] }; undo = []; sel = null; inkSel = []; mode = 'select'; big = false; closeMenu()
+  $('#title').textContent = SCENES[i][1]; $('#lead').textContent = SCENES[i][2]; SCENES[i][3](); render()
+  $('#scenes').innerHTML = SCENES.map((s, k) => `<button data-i="${k}" aria-pressed="${k === i}">${k + 1} · ${s[0]}</button>`).join('')
+}
+$('#scenes').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) go(+b.dataset.i) }
+addEventListener('resize', render)
+go(+(new URLSearchParams(location.search).get('s') || 0))
+</script>
+</body>
+</html>

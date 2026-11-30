@@ -100,6 +100,9 @@ import { copyNoteName } from './utils/copyNoteName'
 import { previewThemeMessage } from './utils/appTheme'
 import { previewKeepsEscape } from './utils/previewBusy'
 import { markdownToHtml } from './utils/markdownHtml'
+import { renderSingleTexToSvg } from './utils/exportMath'
+import { ChartBuilderModal } from './components/ChartBuilderModal'
+import type { ChartSpec } from './utils/statsChart'
 import { formatRelativeDate } from './utils/relativeDate'
 import getCaretCoordinates from 'textarea-caret'
 import { describeApiError, isAccessDenied, notifyApiError, ensureSuccess } from './utils/apiError'
@@ -334,6 +337,11 @@ function App() {
 
   const [noteTags, setNoteTags] = useState<Record<string, string[]>>({})
   const [isSearchOpen, setIsSearchOpen] = useState(false)
+  const [fullscreenChartModal, setFullscreenChartModal] = useState<{
+    open: boolean
+    initialSpec?: Partial<ChartSpec> | null
+    editId?: string
+  }>({ open: false })
   const [searchFilter, setSearchFilter] = useState('')
   const [editorMode, setEditorMode] = useState<'preview' | 'live' | 'edit'>('live')
 
@@ -2227,7 +2235,12 @@ function App() {
   const [showAIInFullscreen, setShowAIInFullscreen] = useState(false)
 
   // Sortie du plein écran du rendu (inconditionnelle)
+  const fullscreenEscapeTimerRef = useRef<number | null>(null)
   const exitRenderFullscreen = useCallback(() => {
+    if (fullscreenEscapeTimerRef.current !== null) {
+      window.clearTimeout(fullscreenEscapeTimerRef.current)
+      fullscreenEscapeTimerRef.current = null
+    }
     isRenderFullscreenRef.current = false
     setIsRenderFullscreen(false)
     setShowAIInFullscreen(false)
@@ -2295,8 +2308,24 @@ function App() {
         if (isRenderFullscreenRef.current) {
           e.preventDefault()
           e.stopPropagation()
-          captureCurrentFullscreenScroll()
-          exitRenderFullscreen()
+          if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {
+            fullscreenHtmlIframeRef.current.contentWindow.postMessage(
+              { type: 'NF_ESCAPE_PRESSED' },
+              '*'
+            )
+            if (!previewKeepsEscape() && fullscreenEscapeTimerRef.current === null) {
+              fullscreenEscapeTimerRef.current = window.setTimeout(() => {
+                fullscreenEscapeTimerRef.current = null
+                if (isRenderFullscreenRef.current) {
+                  captureCurrentFullscreenScroll()
+                  exitRenderFullscreen()
+                }
+              }, 90)
+            }
+          } else {
+            captureCurrentFullscreenScroll()
+            exitRenderFullscreen()
+          }
           return
         }
       }
@@ -2372,6 +2401,27 @@ function App() {
         handleContentChange(newHtml)
       } else if (message.type === 'OPEN_PDF_PAGE') {
         handleOpenPdfLink(message.href)
+      } else if (message.type === 'NF_RENDER_MATH') {
+        if (!fromFullscreen) return
+        void renderSingleTexToSvg(message.tex, message.display).then((svg) => {
+          fullscreenHtmlIframeRef.current?.contentWindow?.postMessage(
+            { type: 'NF_MATH_SVG', id: message.id, svg },
+            '*'
+          )
+        })
+      } else if (message.type === 'NF_OPEN_CHART') {
+        if (!fromFullscreen) return
+        let parsedSpec: Partial<ChartSpec> | null = null
+        if (message.chartSpec) {
+          try {
+            parsedSpec = JSON.parse(message.chartSpec) as Partial<ChartSpec>
+          } catch {
+            parsedSpec = null
+          }
+        } else if (message.rawData !== undefined) {
+          parsedSpec = { rawData: message.rawData }
+        }
+        setFullscreenChartModal({ open: true, initialSpec: parsedSpec, editId: message.editId })
       }
     }
 
@@ -2396,6 +2446,19 @@ function App() {
       if (closeInsertMenu()) return
       if (previewKeepsEscape()) return
       if (isRenderFullscreenRef.current) {
+        if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {
+          fullscreenHtmlIframeRef.current.contentWindow.postMessage(
+            { type: 'NF_ESCAPE_PRESSED' },
+            '*'
+          )
+          if (fullscreenEscapeTimerRef.current === null) {
+            fullscreenEscapeTimerRef.current = window.setTimeout(() => {
+              fullscreenEscapeTimerRef.current = null
+              if (isRenderFullscreenRef.current) exitRenderFullscreen()
+            }, 90)
+          }
+          return
+        }
         if (currentFile) {
           // Note HTML : position déjà rapportée par l'aperçu (HTML_SCROLL_UPDATE)
           if (!isPdf && !isHtml && fullscreenMarkdownRef.current) {
@@ -2736,6 +2799,14 @@ function App() {
       case 'toggle-insert-bar':
         if (isHtml) toggleInsertBar(isRenderFullscreenRef.current)
         break
+      case 'open-math-palette':
+        if (!isHtml || isPdf) break
+        if (isRenderFullscreenRef.current) {
+          fullscreenHtmlIframeRef.current?.contentWindow?.postMessage({ type: 'NF_OPEN_MATH' }, '*')
+        } else {
+          window.dispatchEvent(new Event('nf-open-math'))
+        }
+        break
       case 'toggle-sidebar':
         setIsSidebarCollapsed((prev) => !prev)
         break
@@ -2893,6 +2964,14 @@ function App() {
       })
       .catch((err: unknown) => console.error('[Raccourcis]', err))
   }, [shortcutCombos])
+
+  useEffect(() => {
+    if (!isRenderFullscreen || !isHtml) return
+    fullscreenHtmlIframeRef.current?.contentWindow?.postMessage(
+      { type: 'SET_SHORTCUTS', combos: shortcutCombos },
+      '*'
+    )
+  }, [shortcutCombos, isRenderFullscreen, isHtml])
 
   const [isExportingClaude, setIsExportingClaude] = useState(false)
   const [isSavingClaudeOffline, setIsSavingClaudeOffline] = useState(false)
@@ -6284,6 +6363,7 @@ function App() {
               onRetry={() => void retryLoadOpenNote()}
             />
           ) : isHtml ? (
+            <>
             <InsertFrame
               open={insertBar.fullscreenOpen}
               layout={insertBar.layout}
@@ -6355,6 +6435,22 @@ function App() {
               }}
             />
             </InsertFrame>
+            <ChartBuilderModal
+              isOpen={fullscreenChartModal.open}
+              initialSpec={fullscreenChartModal.initialSpec}
+              noteHtml={fileContent}
+              isEditing={!!fullscreenChartModal.editId}
+              onClose={() => setFullscreenChartModal({ open: false })}
+              onSubmit={(html) => {
+                const editId = fullscreenChartModal.editId
+                setFullscreenChartModal({ open: false })
+                fullscreenHtmlIframeRef.current?.contentWindow?.postMessage(
+                  { type: 'NF_INSERT_CHART', html, editId },
+                  '*'
+                )
+              }}
+            />
+            </>
           ) : (
             <div
               ref={fullscreenMarkdownRef}

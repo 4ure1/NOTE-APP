@@ -58,8 +58,8 @@ export function generateDynamicSnippets(query: string): DynamicSnippet[] {
       syntax: 'table-C-L (colonnes, lignes)',
       example: [3, 3],
       limits: [
-        [1, 10],
-        [1, 30]
+        [1, 30],
+        [1, 60]
       ],
       scope: 'html',
       category: 'Mise en page',
@@ -270,8 +270,8 @@ export function generateDynamicSnippets(query: string): DynamicSnippet[] {
       syntax: 'tbl-C-L (colonnes, lignes)',
       example: [3, 3],
       limits: [
-        [1, 10],
-        [1, 30]
+        [1, 30],
+        [1, 60]
       ],
       scope: 'markdown',
       category: 'Markdown',
@@ -292,6 +292,36 @@ export function generateDynamicSnippets(query: string): DynamicSnippet[] {
         }
         return lines.concat(['', D + '0'])
       }
+    },
+    {
+      names: ['feuilles', 'tige'],
+      syntax: 'feuilles-L (lignes)',
+      example: [5],
+      limits: [[1, 40]],
+      scope: 'html',
+      category: 'Maths & Stats',
+      title: (n) => 'Diagramme tige et feuilles (' + plural(n[0], 'ligne') + ')',
+      build: ([rows]) => {
+        let k = 1
+        const lines = [
+          '<table class="nf-stemleaf" style="width:auto;min-width:220px;border-collapse:collapse;">',
+          '  <tr><th style="text-align:right;padding:4px 10px;border-right:2px solid #4fc1ff;">' +
+            field(k++, 'Tige') +
+            '</th><th style="text-align:left;padding:4px 10px;">' +
+            field(k++, 'Feuilles') +
+            '</th></tr>'
+        ]
+        for (let r = 0; r < rows; r++) {
+          lines.push(
+            '  <tr><td style="text-align:right;padding:4px 10px;border-right:2px solid #4fc1ff;font-family:monospace;">' +
+              empty(k++) +
+              '</td><td style="text-align:left;padding:4px 10px;font-family:monospace;letter-spacing:2px;">' +
+              empty(k++) +
+              '</td></tr>'
+          )
+        }
+        return lines.concat(['</table>', '', D + '0'])
+      }
     }
   ]
 
@@ -307,12 +337,12 @@ export function generateDynamicSnippets(query: string): DynamicSnippet[] {
     let values: number[] | null = null
     let exact = false
     for (const name of gen.names) {
-      const full = new RegExp('^' + name + '((?:-\\d+){' + count + '})$').exec(q)
+      const full = new RegExp('^' + name + '((?:[-x×*]\\d+){' + count + '})$').exec(q)
       if (full) {
         chosenName = name
         values = full[1]
           .slice(1)
-          .split('-')
+          .split(/[-x×*]/)
           .map((v, i) => clamp(parseInt(v, 10), gen.limits[i][0], gen.limits[i][1]))
         exact = true
         break
@@ -332,7 +362,11 @@ export function generateDynamicSnippets(query: string): DynamicSnippet[] {
       id: prefix,
       name: gen.title(values),
       description: exact
-        ? 'Généré pour /' + prefix + ' — syntaxe : /' + syntax
+        ? 'Généré pour /' +
+          prefix +
+          (q !== prefix ? ' (/' + q + ')' : '') +
+          ' — syntaxe : /' +
+          syntax
         : 'Exemple — tape /' + syntax + ' pour choisir le nombre',
       category: gen.category,
       scope: gen.scope,

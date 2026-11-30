@@ -31,6 +31,8 @@ export interface TableToolsOptions {
   }
   /** « Ajouter une icône… » d'une case ou d'une carte ; absent : pas affiché. */
   onAddIcon?: (target: Element, x: number, y: number) => void
+  /** « Créer un graphique depuis ce tableau… » ; absent : pas affiché. */
+  onCreateChart?: (table: Element) => void
 }
 
 export interface TableTools {
@@ -468,6 +470,19 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
   let selecting = false
   let layer: HTMLElement | null = null
   let menu: HTMLElement | null = null
+  let hoveredTable: Element | null = null
+  let resizeState: {
+    mode: 'col' | 'row'
+    table: HTMLElement
+    colIndex: number
+    rowEl: HTMLElement | null
+    startX: number
+    startY: number
+    startColWidths: number[]
+    startTableWidth: number
+    startRowHeight: number
+    changed: boolean
+  } | null = null
 
   function ensureStyle(): void {
     if (!doc.head || doc.getElementById('nf-table-tools-style')) return
@@ -478,6 +493,12 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
       '.nf-tt-layer{position:absolute;left:0;top:0;width:0;height:0;z-index:4;pointer-events:none;}',
       '.nf-tt-sel{position:absolute;background:rgba(56,189,248,0.16);',
       'box-shadow:inset 0 0 0 1.5px rgba(56,189,248,0.8);border-radius:3px;}',
+      '.nf-tt-edge{position:absolute;display:flex;gap:2px;pointer-events:auto;z-index:5;}',
+      '.nf-tt-edge-btn{width:18px;height:18px;border:1px solid rgba(255,255,255,0.18);border-radius:4px;',
+      'background:rgba(24,24,27,0.92);color:#e4e4e7;font:600 12px/1 "Segoe UI",system-ui,sans-serif;',
+      'cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;opacity:.82;}',
+      '.nf-tt-edge-btn:hover{opacity:1;border-color:#38bdf8;color:#38bdf8;}',
+      '.nf-tt-edge-btn:disabled{opacity:.3;cursor:default;}',
       '.nf-ctx{position:fixed;z-index:2147483600;min-width:230px;padding:5px;border-radius:10px;',
       'background:rgba(24,24,27,0.98);border:1px solid rgba(255,255,255,0.1);',
       'box-shadow:0 18px 44px rgba(0,0,0,0.55);font:13px "Segoe UI",system-ui,sans-serif;color:#e4e4e7;',
@@ -516,23 +537,93 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     return layer
   }
 
+  function drawEdgeControls(l: HTMLElement, sx: number, sy: number): void {
+    if (!hoveredTable || !hoveredTable.isConnected || !options.isEnabled()) return
+    const tr = hoveredTable.getBoundingClientRect()
+    if (tr.width <= 0 || tr.height <= 0) return
+    const g = gridOf(hoveredTable)
+    const colCount = g.grid.reduce((m, r) => Math.max(m, r.length), 0)
+    const lastRow = g.rows[g.rows.length - 1]
+    const lastRowCells = lastRow ? cellsOf(lastRow) : []
+    const lastCell = lastRowCells[lastRowCells.length - 1] || null
+
+    const mkBtn = (label: string, title: string, disabled: boolean, onClick: () => void): HTMLButtonElement => {
+      const b = doc.createElement('button')
+      b.type = 'button'
+      b.className = 'nf-tt-edge-btn'
+      b.textContent = label
+      b.title = title
+      b.disabled = disabled
+      b.setAttribute(HELPER, 'true')
+      b.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault()
+        ev.stopPropagation()
+      })
+      b.addEventListener('click', (ev) => {
+        ev.preventDefault()
+        ev.stopPropagation()
+        onClick()
+      })
+      return b
+    }
+
+    // Boutons colonne (+ / − à droite du tableau)
+    const colBar = doc.createElement('div')
+    colBar.className = 'nf-tt-edge'
+    colBar.setAttribute(HELPER, 'true')
+    colBar.style.left = tr.right + sx + 4 + 'px'
+    colBar.style.top = tr.top + sy + 'px'
+    colBar.style.flexDirection = 'column'
+    colBar.appendChild(
+      mkBtn('+', 'Ajouter une colonne à droite', false, () => {
+        if (lastCell) insertColumn(lastCell, 'right')
+      })
+    )
+    colBar.appendChild(
+      mkBtn('−', 'Supprimer la dernière colonne', colCount <= 1, () => {
+        if (lastCell && colCount > 1) deleteColumn(lastCell)
+      })
+    )
+    l.appendChild(colBar)
+
+    // Boutons ligne (+ / − en bas du tableau)
+    const rowBar = doc.createElement('div')
+    rowBar.className = 'nf-tt-edge'
+    rowBar.setAttribute(HELPER, 'true')
+    rowBar.style.left = tr.left + sx + 'px'
+    rowBar.style.top = tr.bottom + sy + 4 + 'px'
+    rowBar.appendChild(
+      mkBtn('+', 'Ajouter une ligne en dessous', false, () => {
+        if (lastCell) insertRow(lastCell, 'below')
+      })
+    )
+    rowBar.appendChild(
+      mkBtn('−', 'Supprimer la dernière ligne', g.rows.length <= 1, () => {
+        if (lastCell && g.rows.length > 1) deleteRow(lastCell)
+      })
+    )
+    l.appendChild(rowBar)
+  }
+
   function drawSelection(): void {
     selected = selected.filter((c) => c.isConnected)
     const l = ensureLayer()
     while (l.firstChild) l.removeChild(l.firstChild)
-    if (selected.length < 2 && !(selected.length === 1 && selecting)) return
     const sx = view ? view.scrollX : 0
     const sy = view ? view.scrollY : 0
-    selected.forEach((c) => {
-      const r = c.getBoundingClientRect()
-      const box = doc.createElement('div')
-      box.className = 'nf-tt-sel'
-      box.style.left = r.left + sx + 'px'
-      box.style.top = r.top + sy + 'px'
-      box.style.width = r.width + 'px'
-      box.style.height = r.height + 'px'
-      l.appendChild(box)
-    })
+    if (selected.length >= 2 || (selected.length === 1 && selecting)) {
+      selected.forEach((c) => {
+        const r = c.getBoundingClientRect()
+        const box = doc.createElement('div')
+        box.className = 'nf-tt-sel'
+        box.style.left = r.left + sx + 'px'
+        box.style.top = r.top + sy + 'px'
+        box.style.width = r.width + 'px'
+        box.style.height = r.height + 'px'
+        l.appendChild(box)
+      })
+    }
+    drawEdgeControls(l, sx, sy)
   }
 
   function setSelection(cells: Element[]): void {
@@ -803,6 +894,13 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
       )
       item(m, 'Supprimer la ligne', () => deleteRow(first), 'nf-danger ' + off)
       item(m, 'Supprimer la colonne', () => deleteColumn(first), 'nf-danger')
+      if (options.onCreateChart) {
+        const tbl = first.closest('table')
+        if (tbl) {
+          separator(m)
+          item(m, 'Créer un graphique…', () => {}, '', () => options.onCreateChart!(tbl))
+        }
+      }
     }
     if (list) {
       const current = currentListStyle(list)
@@ -862,6 +960,51 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     menu = m
   }
 
+  // ---------- Redimensionnement (étirer / raccourcir) ----------
+  function hitResizeEdge(
+    e: PointerEvent,
+    cell: Element | null
+  ): { mode: 'col' | 'row'; table: HTMLElement; colIndex: number; rowEl: HTMLElement | null } | null {
+    if (!cell) return null
+    const table = cell.closest('table') as HTMLElement | null
+    if (!table || !doc.body || !doc.body.contains(table)) return null
+    const rect = cell.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    if (Math.abs(e.clientX - rect.right) <= 6) {
+      const p = position(cell)
+      if (!p) return null
+      return {
+        mode: 'col',
+        table,
+        colIndex: p.col + spanOf(cell, 'colspan') - 1,
+        rowEl: null
+      }
+    }
+    if (Math.abs(e.clientY - rect.bottom) <= 5) {
+      const rowEl = cell.parentElement as HTMLElement | null
+      return rowEl ? { mode: 'row', table, colIndex: 0, rowEl } : null
+    }
+    return null
+  }
+
+  function snapshotColumnWidths(table: HTMLElement): number[] {
+    const g = gridOf(table)
+    const colCount = g.grid.reduce((m, r) => Math.max(m, r.length), 0)
+    const widths: number[] = []
+    for (let c = 0; c < colCount; c++) {
+      let w = 0
+      for (let r = 0; r < g.grid.length; r++) {
+        const cell = g.grid[r][c]
+        if (cell && spanOf(cell, 'colspan') === 1) {
+          w = cell.getBoundingClientRect().width
+          if (w > 0) break
+        }
+      }
+      widths.push(Math.max(36, w || 80))
+    }
+    return widths
+  }
+
   // ---------- Événements ----------
   function onPointerDown(e: PointerEvent): void {
     if (!options.isEnabled()) return
@@ -870,6 +1013,27 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     closeMenu()
     if (e.button !== 0) return
     const cell = cellOf(target)
+    const edge = hitResizeEdge(e, cell)
+    if (edge) {
+      e.preventDefault()
+      const startColWidths = snapshotColumnWidths(edge.table)
+      const startTableWidth = edge.table.getBoundingClientRect().width || startColWidths.reduce((a, b) => a + b, 0)
+      const startRowHeight = edge.rowEl ? edge.rowEl.getBoundingClientRect().height || 32 : 32
+      resizeState = {
+        mode: edge.mode,
+        table: edge.table,
+        colIndex: edge.colIndex,
+        rowEl: edge.rowEl,
+        startX: e.clientX,
+        startY: e.clientY,
+        startColWidths,
+        startTableWidth,
+        startRowHeight,
+        changed: false
+      }
+      before()
+      return
+    }
     if (cell && (e.ctrlKey || e.metaKey)) {
       // Ctrl+clic : ajoute ou retire la case de la sélection
       e.preventDefault()
@@ -885,6 +1049,50 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
   }
 
   function onPointerMove(e: PointerEvent): void {
+    const rs = resizeState
+    if (rs) {
+      e.preventDefault()
+      if (rs.mode === 'col') {
+        const dx = e.clientX - rs.startX
+        const idx = rs.colIndex
+        const nextW = Math.max(36, rs.startColWidths[idx] + dx)
+        const delta = nextW - rs.startColWidths[idx]
+        const totalW = Math.max(80, rs.startTableWidth + delta)
+        rs.table.style.tableLayout = 'fixed'
+        rs.table.style.width = Math.round(totalW) + 'px'
+        const g = gridOf(rs.table)
+        g.grid.forEach((row) => {
+          row.forEach((cEl, cIdx) => {
+            if (!cEl || spanOf(cEl, 'colspan') !== 1) return
+            const w = cIdx === idx ? nextW : rs.startColWidths[cIdx]
+            if (w) (cEl as HTMLElement).style.width = Math.round(w) + 'px'
+          })
+        })
+        rs.changed = true
+      } else if (rs.rowEl) {
+        const dy = e.clientY - rs.startY
+        const nextH = Math.max(24, rs.startRowHeight + dy)
+        rs.rowEl.style.height = Math.round(nextH) + 'px'
+        rs.changed = true
+      }
+      drawSelection()
+      return
+    }
+
+    const target = e.target as Element | null
+    const overHelper = !!(target && target.closest && target.closest('[' + HELPER + ']'))
+    if (!overHelper && !(e.buttons & 1)) {
+      const hoverCell = cellOf(target)
+      const hoverTbl = hoverCell ? hoverCell.closest('table') : target && target.closest ? target.closest('table') : null
+      const nextTbl = hoverTbl && doc.body && doc.body.contains(hoverTbl) ? hoverTbl : null
+      if (nextTbl !== hoveredTable) {
+        hoveredTable = nextTbl
+        drawSelection()
+      }
+      const edge = hitResizeEdge(e, hoverCell)
+      doc.documentElement.style.cursor = edge ? (edge.mode === 'col' ? 'col-resize' : 'row-resize') : ''
+    }
+
     if (!selecting || !anchor || !(e.buttons & 1)) return
     const el = doc.elementFromPoint(e.clientX, e.clientY)
     const cell = cellOf(el)
@@ -898,6 +1106,14 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
   }
 
   function onPointerUp(): void {
+    if (resizeState) {
+      const didChange = resizeState.changed
+      resizeState = null
+      doc.documentElement.style.cursor = ''
+      if (didChange) options.onChange()
+      drawSelection()
+      return
+    }
     selecting = false
     if (selected.length === 1) setSelection([])
   }

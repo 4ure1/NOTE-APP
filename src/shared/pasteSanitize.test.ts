@@ -101,4 +101,21 @@ describe('collage d’un canvas', () => {
     expect(box.querySelector('.node')!.hasAttribute('style')).toBe(false)
     expect(box.querySelector('svg')!.innerHTML).toBe('<path d="M 1 1" class="ink"></path>')
   })
+
+  it('préserve les formules mathématiques (mjx-container[data-nf-tex]) au collage en retirant le SVG étranger', () => {
+    const box = document.createElement('div')
+    box.appendChild(
+      sanitizePastedHtml(
+        document,
+        '<p>Soit <mjx-container data-nf-tex="$\\bar{x}$" onclick="evil()"><svg><script>x</script></svg></mjx-container> ici</p>'
+      )
+    )
+    const mjx = box.querySelector('mjx-container') as HTMLElement
+    expect(mjx).not.toBeNull()
+    expect(mjx.getAttribute('data-nf-tex')).toBe('$\\bar{x}$')
+    expect(mjx.getAttribute('contenteditable')).toBe('false')
+    expect(mjx.hasAttribute('onclick')).toBe(false)
+    expect(mjx.querySelector('script')).toBeNull()
+    expect(mjx.textContent).toBe('$\\bar{x}$')
+  })
 })

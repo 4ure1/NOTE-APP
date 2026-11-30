@@ -108,6 +108,7 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
     'q-title',
     'tag',
     'figure',
+    'nf-chart',
     'caption',
     'lang',
     'java',
@@ -173,7 +174,8 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
     'KBD',
     'SPAN',
     'BR',
-    'IMG'
+    'IMG',
+    'MJX-CONTAINER'
   ]
 
   const template = doc.createElement('template')
@@ -308,6 +310,20 @@ export function sanitizePastedHtml(doc: Document, html: string): DocumentFragmen
       }
       if (tag === 'SVG' && isDrawing(el)) {
         cleanDrawing(el)
+        return
+      }
+      if (tag === 'MJX-CONTAINER' && el.getAttribute('data-nf-tex')) {
+        const tex = (el.getAttribute('data-nf-tex') || '').trim()
+        const isDisp = tex.indexOf('$$') === 0 || el.getAttribute('display') === 'true'
+        while (el.firstChild) el.removeChild(el.firstChild)
+        Array.prototype.slice.call(el.attributes).forEach((attr: Attr) => {
+          el.removeAttribute(attr.name)
+        })
+        el.setAttribute('contenteditable', 'false')
+        el.setAttribute('jax', 'SVG')
+        if (isDisp) el.setAttribute('display', 'true')
+        el.setAttribute('data-nf-tex', tex)
+        el.textContent = tex
         return
       }
       if (DROP.indexOf(tag) !== -1) {

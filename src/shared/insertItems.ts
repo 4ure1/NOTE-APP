@@ -23,7 +23,16 @@ export interface HtmlItem {
   node?: boolean
 }
 
-export type InsertItem = SnippetItem | HtmlItem
+export interface MathItem {
+  kind: 'math'
+  id: string
+  label: string
+  mathId: string
+  tex: string
+  snippet: string
+}
+
+export type InsertItem = SnippetItem | HtmlItem | MathItem
 
 const snippet = (label: string, prefix: string): SnippetItem => ({
   kind: 'snippet',

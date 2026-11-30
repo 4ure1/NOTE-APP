@@ -1,0 +1,54 @@
+/* Maquettes de la proposition de refonte (lots 1 à 4) : tokens proposés pour base.css */
+:root {
+  --app-bg: #0b0b0e;
+  --sidebar-bg: #111116;
+  --editor-bg: #16161d;
+  --surface-sunken: #09090b;
+  --surface-panel: #141416;
+  --surface-raised: #18181b;
+  --surface-control: #202024;
+  --surface-input: #27272a;
+  --overlay-bg: rgba(0, 0, 0, 0.72);
+
+  --border-subtle: rgba(255, 255, 255, 0.045);
+  --border-color: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-input: rgba(255, 255, 255, 0.28);
+
+  --text-strong: #f4f4f5;
+  --text-primary: #e4e4e7;
+  --text-secondary: #a1a1aa;
+  --text-muted: #8b90a2;
+  --text-muted-old: #686c7d;
+
+  --accent-color: #38bdf8;
+  --accent-strong: #0284c7;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.12);
+  --accent-ring: rgba(56, 189, 248, 0.55);
+
+  --danger-color: #f87171;
+  --success-color: #10b981;
+  --warning-color: #f59e0b;
+
+  --font-ui: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: Consolas, 'Cascadia Code', monospace;
+  --fs-2xs: 10px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 14px; --fs-xl: 18px; --fs-2xl: 24px;
+  --radius-xs: 4px; --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px;
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 25px 50px -12px rgba(0, 0, 0, 0.75);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1440px; height: 900px; overflow: hidden; }
+body { background: var(--app-bg); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--fs-md); -webkit-font-smoothing: antialiased; }
+svg { flex-shrink: 0; }
+.ico { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+kbd { font-family: var(--font-ui); font-size: var(--fs-2xs); color: var(--text-muted); border: 1px solid var(--border-strong); border-radius: var(--radius-xs); padding: 1px 5px; background: rgba(255,255,255,.04); }
+.focus { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+
+/* Annotations des maquettes */
+.pin { position: absolute; z-index: 50; display: flex; align-items: flex-start; gap: 8px; max-width: 260px; pointer-events: none; }
+.pin b { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: #facc15; color: #111; font-size: 12px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 0 0 3px rgba(250,204,21,.25); }
+.pin span { background: #facc15; color: #111; font-size: 11.5px; font-weight: 600; line-height: 1.35; padding: 5px 8px; border-radius: 6px; box-shadow: var(--shadow-md); }

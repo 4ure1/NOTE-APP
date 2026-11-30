@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Avant / après : détails</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  body { padding: 26px 34px; }
+  h1 { font-size: var(--fs-xl); color: var(--text-strong); margin-bottom: 4px; }
+  .lead { color: var(--text-secondary); margin-bottom: 18px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .cmp { background: var(--surface-panel); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: 14px 16px; }
+  .cmp h2 { font-size: var(--fs-lg); color: var(--text-strong); margin-bottom: 10px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tag { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; color: #111; display: inline-block; margin-bottom: 8px; }
+  .bad { background: #f87171; } .good { background: #4ade80; }
+  .box { background: var(--sidebar-bg); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 10px; min-height: 96px; }
+  .note { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: 7px; }
+  .row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px; color: #9ea3b0; }
+  .row > span:first-child { flex: 1; white-space: nowrap; }
+  .act, .act24 { flex: none; font-size: 11px; }
+  .act { width: 20px; height: 20px; display: grid; place-items: center; color: #9ea3b0; }
+  .act24 { width: 24px; height: 24px; display: grid; place-items: center; color: var(--text-secondary); border-radius: 4px; background: rgba(255,255,255,.06); }
+  .field { height: 32px; border-radius: 6px; padding: 0 10px; display: flex; align-items: center; color: var(--text-muted); font-size: var(--fs-md); }
+  .modal { background: var(--surface-raised); border-radius: var(--radius-md); border: 1px solid var(--border-strong); padding: 10px 12px; }
+  .modal .hd { display: flex; justify-content: space-between; align-items: center; color: var(--text-strong); font-weight: 600; margin-bottom: 8px; }
+  .x { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 4px; color: var(--text-secondary); }
+  .code { font-family: var(--font-mono); font-size: 10.5px; color: #9cdcfe; background: var(--surface-sunken); border-radius: 4px; padding: 6px 8px; margin-top: 7px; line-height: 1.5; white-space: pre; }
+  .sw { display: flex; gap: 6px; flex-wrap: wrap; }
+  .sw i { width: 22px; height: 22px; border-radius: 5px; display: inline-block; border: 1px solid rgba(255,255,255,.1); }
+  .btnp { height: 28px; display: inline-flex; align-items: center; padding: 0 11px; border-radius: 6px; color: #fff; font-size: var(--fs-sm); font-weight: 600; margin: 0 4px 6px 0; }
+</style>
+</head>
+<body>
+  <h1>Avant / après : accessibilité et cohérence (lots 1 à 3)</h1>
+  <p class="lead">Ce qui change sans bouleverser la mise en page : on voit le focus, on lit les textes, l'interface marche au clavier, et les couleurs viennent de tokens.</p>
+  <div class="grid">
+
+    <div class="cmp"><h2>1. Focus clavier visible</h2><div class="cols">
+      <div><span class="tag bad">Avant</span><div class="box">
+        <div class="row"><span>architecture-reseaux</span></div><div class="row"><span>tp3-sockets</span></div><div class="row"><span>react-hooks</span></div>
+      </div><div class="note">Tab déplace le focus… mais rien ne le montre (34 × outline: none).</div></div>
+      <div><span class="tag good">Après</span><div class="box">
+        <div class="row"><span>architecture-reseaux</span></div><div class="row focus" style="color:var(--text-strong)"><span>tp3-sockets</span></div><div class="row"><span>react-hooks</span></div>
+      </div><div class="note">Anneau bleu 2 px sur l'élément au clavier, jamais au clic souris (:focus-visible).</div></div>
+    </div></div>
+
+    <div class="cmp"><h2>2. Contraste du texte atténué</h2><div class="cols">
+      <div><span class="tag bad">Avant · 3,6 : 1</span><div class="box">
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--text-muted-old);padding:4px 8px">MY FOLDERS</div>
+        <div style="color:var(--text-muted-old);padding:4px 8px">Aucune note trouvée.</div>
+        <div style="padding:4px 8px"><kbd style="color:var(--text-muted-old);border-color:rgba(255,255,255,.1)">Ctrl+N</kbd></div>
+      </div><div class="note">#686c7d sur la barre latérale : sous le minimum WCAG de 4,5 : 1.</div></div>
+      <div><span class="tag good">Après · 5,9 : 1</span><div class="box">
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--text-muted);padding:4px 8px">MES NOTES</div>
+        <div style="color:var(--text-muted);padding:4px 8px">Aucune note pour l'instant. <span style="color:var(--accent-color)">Créer une note</span></div>
+        <div style="padding:4px 8px"><kbd>Ctrl+N</kbd></div>
+      </div><div class="note">--text-muted : #8b90a2. Même ambiance, lisible.</div></div>
+    </div></div>
+
+    <div class="cmp"><h2>3. Actions d'une ligne de l'arbre</h2><div class="cols">
+      <div><span class="tag bad">Avant</span><div class="box">
+        <div class="row" style="background:rgba(255,255,255,.04)"><span>tp3-sockets.html</span><span class="act" style="opacity:.15">✎</span><span class="act" style="opacity:.15">🗑</span></div>
+        <div class="row"><span>react-hooks.md</span></div>
+      </div><div class="note">Visibles seulement au survol de la souris, cibles 20 × 20, ligne non atteignable au clavier.</div></div>
+      <div><span class="tag good">Après</span><div class="box">
+        <div class="row focus" style="color:var(--text-strong)"><span>tp3-sockets</span><span class="act24">✎</span><span class="act24">🗑</span></div>
+        <div class="row"><span>react-hooks</span></div>
+      </div><div class="note">Visibles au focus aussi ; flèches ← → pour plier/déplier, Entrée pour ouvrir ; cibles 24 × 24.</div></div>
+    </div></div>
+
+    <div class="cmp"><h2>4. Fenêtres modales</h2><div class="cols">
+      <div><span class="tag bad">Avant</span><div class="modal"><div class="hd">Exporter la note <span class="x">✕</span></div>
+        <div class="field" style="background:#141416;border:1px solid rgba(255,255,255,.08)">Titre</div></div>
+        <div class="note">Échap ne ferme pas ; « ✕ » lu « multiplication x » ; bordure du champ à peine visible (1,3 : 1).</div></div>
+      <div><span class="tag good">Après</span><div class="modal"><div class="hd">Exporter la note <span class="x focus">✕</span></div>
+        <div class="field" style="background:var(--surface-sunken);border:1px solid var(--border-input)">Titre</div></div>
+        <div class="code">role="dialog" aria-modal="true"
+Échap ferme · focus gardé puis rendu
+&lt;button aria-label="Fermer"&gt;</div></div>
+    </div></div>
+
+    <div class="cmp"><h2>5. Couleur d'accent unique</h2><div class="cols">
+      <div><span class="tag bad">Avant : 4 « primaires »</span><div class="box">
+        <span class="btnp" style="background:#0284c7">Exporter</span><span class="btnp" style="background:#38bdf8;color:#082f49">Créer</span><span class="btnp" style="background:#2563eb">Valider</span><span class="btnp" style="background:#6366f1">OK</span>
+        <div class="sw" style="margin-top:4px"><i style="background:#4fc1ff"></i><i style="background:#7dd3fc"></i><i style="background:#60a5fa"></i><i style="background:#818cf8"></i></div>
+      </div><div class="note">Bleu, bleu ciel, bleu roi, indigo… selon la fenêtre.</div></div>
+      <div><span class="tag good">Après : un token</span><div class="box">
+        <span class="btnp" style="background:var(--accent-strong)">Exporter</span><span class="btnp" style="background:var(--accent-strong)">Créer</span><span class="btnp" style="background:var(--accent-strong)">Valider</span>
+        <div class="sw" style="margin-top:4px"><i style="background:var(--accent-color)"></i><i style="background:var(--accent-strong)"></i><i style="background:var(--accent-hover)"></i><i style="background:var(--accent-soft)"></i></div>
+      </div><div class="note">--accent-color #38bdf8 · --accent-strong #0284c7 (boutons, 4,1 : 1 + gras) · hover · soft.</div></div>
+    </div></div>
+
+    <div class="cmp"><h2>6. Surfaces : 14 gris → 5 tokens</h2><div class="cols">
+      <div><span class="tag bad">Avant</span><div class="box"><div class="sw">
+        <i style="background:#09090b"></i><i style="background:#090a0d"></i><i style="background:#0b0b0d"></i><i style="background:#111114"></i><i style="background:#121214"></i><i style="background:#121215"></i><i style="background:#131318"></i><i style="background:#141416"></i><i style="background:#141417"></i><i style="background:#14151a"></i><i style="background:#18181b"></i><i style="background:#1c1c20"></i><i style="background:#1f1f23"></i><i style="background:#202024"></i><i style="background:#202125"></i><i style="background:#27272a"></i>
+      </div></div><div class="note">Valeurs écrites en dur, presque identiques, dans chaque composant.</div></div>
+      <div><span class="tag good">Après</span><div class="box"><div class="sw" style="gap:10px">
+        <div style="text-align:center;font-size:9.5px;color:var(--text-muted)"><i style="background:var(--surface-sunken)"></i><br>sunken</div>
+        <div style="text-align:center;font-size:9.5px;color:var(--text-muted)"><i style="background:var(--surface-panel)"></i><br>panel</div>
+        <div style="text-align:center;font-size:9.5px;color:var(--text-muted)"><i style="background:var(--surface-raised)"></i><br>raised</div>
+        <div style="text-align:center;font-size:9.5px;color:var(--text-muted)"><i style="background:var(--surface-control)"></i><br>control</div>
+        <div style="text-align:center;font-size:9.5px;color:var(--text-muted)"><i style="background:var(--surface-input)"></i><br>input</div>
+      </div></div><div class="note">Même rendu à l'écran ; un seul endroit pour ajuster le thème.</div></div>
+    </div></div>
+
+  </div>
+</body>
+</html>

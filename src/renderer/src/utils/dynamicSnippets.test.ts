@@ -100,8 +100,25 @@ describe('generateDynamicSnippets : noms complets', () => {
 })
 
 describe('generateDynamicSnippets : limites et saisies invalides', () => {
+  it('/table-12-3 et /table-12x3 : 12 colonnes, 3 lignes', () => {
+    const s = only('table-12-3')
+    expect(s.prefix).toBe('table-12-3')
+    const frag = fragmentOf('table-12-3')
+    expect(frag.querySelectorAll('th')).toHaveLength(12)
+    expect(frag.querySelectorAll('td')).toHaveLength(36)
+    expect(only('table-12x3').prefix).toBe('table-12-3')
+  })
+
+  it('/feuilles-4 : tableau tige et feuilles à 4 lignes', () => {
+    const s = only('feuilles-4')
+    expect(s.prefix).toBe('feuilles-4')
+    const frag = fragmentOf('feuilles-4')
+    expect(frag.querySelector('table.nf-stemleaf')).not.toBeNull()
+    expect(frag.querySelectorAll('tr')).toHaveLength(5)
+  })
+
   it('ramène les nombres dans les limites', () => {
-    expect(only('table-99-500').prefix).toBe('table-10-30')
+    expect(only('table-99-500').prefix).toBe('table-30-60')
     expect(only('cards-0').prefix).toBe('cards-1')
     expect(only('qcm-1').prefix).toBe('qcm-2')
     expect(only('colonnes-20').prefix).toBe('colonnes-6')
@@ -141,7 +158,9 @@ describe('generateDynamicSnippets : débuts de nom', () => {
 describe('generateDynamicSnippets : passage dans les moteurs', () => {
   const queries = [
     'table-1-1',
-    'table-10-30',
+    'table-12-3',
+    'table-30-60',
+    'feuilles-5',
     'cards-12',
     'cardf-12',
     'canvas-12',
