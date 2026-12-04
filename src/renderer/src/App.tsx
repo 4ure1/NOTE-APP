@@ -54,6 +54,7 @@ import { expandSnippet, filterSnippets, SnippetSession } from './utils/snippetEn
 import { generateDynamicSnippets } from './utils/dynamicSnippets'
 import { SnippetPalette } from './components/SnippetPalette'
 import { SettingsModal } from './components/SettingsModal'
+import { ExtensionsModal } from './components/ExtensionsModal'
 import NoteStatusBar, { type SaveStatus } from './components/NoteStatusBar'
 import TitleBar from './components/TitleBar'
 import { countWords } from '../../shared/wordCount'
@@ -99,10 +100,24 @@ import ExternalChangeBar, { ExternalChangeReason } from './components/ExternalCh
 import { copyNoteName } from './utils/copyNoteName'
 import { previewThemeMessage } from './utils/appTheme'
 import { previewKeepsEscape } from './utils/previewBusy'
+import { answerPreviewInlineRequest } from './utils/previewInlineAnswer'
+import SideBySidePanel from './components/SideBySidePanel'
+import { insertQuoteIntoNoteContent } from './utils/pdfAnnotations'
+import { parseYouTubeLink, type YouTubeVideo } from './utils/youtubeLink'
+import { acceptsDrag, dropZoneAt, type DropZone } from './utils/dropZone'
+import {
+  addSideTab,
+  closeSideTab,
+  EMPTY_SIDE_TABS,
+  remapSideTabs,
+  replaceActiveFile,
+  stepSideTab,
+  type SideTabs
+} from './utils/sideTabs'
 import { markdownToHtml } from './utils/markdownHtml'
 import { renderSingleTexToSvg } from './utils/exportMath'
 import { ChartBuilderModal } from './components/ChartBuilderModal'
-import type { ChartSpec } from './utils/statsChart'
+import { inferChartSpecFromTableHtml, renderChartFigureHtml, type ChartSpec } from './utils/statsChart'
 import { formatRelativeDate } from './utils/relativeDate'
 import getCaretCoordinates from 'textarea-caret'
 import { describeApiError, isAccessDenied, notifyApiError, ensureSuccess } from './utils/apiError'
@@ -344,6 +359,21 @@ function App() {
   }>({ open: false })
   const [searchFilter, setSearchFilter] = useState('')
   const [editorMode, setEditorMode] = useState<'preview' | 'live' | 'edit'>('live')
+  // Mode lecture : aperçu seul, non modifiable, sans barre d'insertion (Ctrl+Maj+M), gardé d'une session à l'autre
+  const [readerMode, setReaderMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nf_reader_mode') === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('nf_reader_mode', readerMode ? '1' : '0')
+    } catch (err) {
+      console.debug('[Lecture]', err)
+    }
+  }, [readerMode])
 
   // Autocomplete state
   const [autocompleteVisible, setAutocompleteVisible] = useState(false)
@@ -373,6 +403,28 @@ function App() {
       return true
     }
   })
+  // Lu par l'écouteur des messages du plein écran (installé une fois)
+  const isCopilotEnabledRef = useRef(isCopilotEnabled)
+  isCopilotEnabledRef.current = isCopilotEnabled
+  // Un seul réglage pour les suggestions en ligne : celui de la fenêtre Extensions (enregistré par le
+  // main). Le bouton de la barre le suit ; avant, deux interrupteurs séparés pouvaient se contredire.
+  useEffect(() => {
+    const apply = (enabled: boolean): void => {
+      setIsCopilotEnabled(enabled)
+      try {
+        localStorage.setItem('copilot_enabled', String(enabled))
+      } catch (err) {
+        console.debug('[App]', err)
+      }
+    }
+    window.api
+      ?.getInlineAiConfig?.()
+      .then((cfg) => apply(cfg.enabled))
+      .catch((err: unknown) => console.error('[Suggestions]', err))
+    const onChanged = (e: Event): void => apply(!!(e as CustomEvent<boolean>).detail)
+    window.addEventListener('nf-inline-ai-enabled', onChanged)
+    return () => window.removeEventListener('nf-inline-ai-enabled', onChanged)
+  }, [])
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const [isExportOpen, setIsExportOpen] = useState(false)
   const [pendingRenamePlan, setPendingRenamePlan] = useState<RenameOperationPlan | null>(null)
@@ -518,6 +570,7 @@ function App() {
   const [editingFile, setEditingFile] = useState<string | null>(null)
   const [editValue, setEditValue] = useState<string>('')
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [isExtensionsOpen, setIsExtensionsOpen] = useState(false)
   // Visite guidée et choix du dossier de notes : au premier lancement (réglage onboardingDone, rangé hors
   // des notes par le main), puis à la demande (bouton des Paramètres, événement « nf-open-tour »)
   const [isTourOpen, setIsTourOpen] = useState(false)
@@ -625,8 +678,10 @@ function App() {
   const [isResolvingConflict, setIsResolvingConflict] = useState(false)
 
   // ── Side-by-side panel ──────────────────────────────────────────────────────
-  const [sideBySideFile, setSideBySideFile] = useState<string | null>(null)
-  const [sideBySideContent, setSideBySideContent] = useState<string>('')
+  // Onglets de droite : PDF, notes, vidéos YouTube déposés l'un sur l'autre (src/shared/sideTabs.ts)
+  const [sideTabs, setSideTabs] = useState<SideTabs>(EMPTY_SIDE_TABS)
+  const activeSideTab = sideTabs.tabs[sideTabs.active]
+  const sideBySideFile = activeSideTab && activeSideTab.kind === 'file' ? activeSideTab.path : null
   const [sideBySideRatio, setSideBySideRatio] = useState(50)
   const [isSideBySideDragging, setIsSideBySideDragging] = useState(false)
 
@@ -926,6 +981,8 @@ function App() {
     const handleGlobalWheel = (e: WheelEvent) => {
       if (e.ctrlKey) {
         const target = e.target as HTMLElement | null
+        // Lecteur PDF : il gère son propre zoom (sinon les notes zoomaient en même temps)
+        if (target?.closest('[data-pdf-viewer]')) return
         if (
           isRenderFullscreenRef.current ||
           target?.closest('.w-md-editor') ||
@@ -1630,27 +1687,165 @@ function App() {
     }
   }
 
-  // Side-by-side: ouvrir un fichier dans un 2e panneau
-  const handleOpenSideBySide = async (filePath: string) => {
-    setSideBySideFile(filePath)
-    if (!filePath.toLowerCase().endsWith('.pdf')) {
-      try {
-        const content = await window.api.readNote(filePath)
-        setSideBySideContent(content)
-      } catch (err) {
-        notifyApiError('Lecture de la note', err)
-        setSideBySideContent('')
-      }
-    } else {
-      setSideBySideContent('')
-      if (false) closeSideBySide()
+  // Côte à côte : un PDF, une note (lecture seule, ⇄ pour la modifier) ou une vidéo YouTube à droite.
+  // La note est lue par le panneau (peek-note), jamais par read-note qui changerait l'empreinte suivie.
+  const handleOpenSideBySide = (filePath: string): void => {
+    if (!/\.(pdf|html?|md|markdown)$/i.test(filePath)) {
+      showClaudeToast('Côte à côte : PDF, notes HTML ou Markdown, ou une vidéo YouTube')
+      return
     }
+    setSideTabs((prev) => addSideTab(prev, { kind: 'file', path: filePath }))
   }
 
-  const closeSideBySide = () => {
-    if (false) console.log(sideBySideContent, sideBySideRatio)
-    setSideBySideFile(null)
-    setSideBySideContent('')
+  const handleOpenSideVideo = (video: YouTubeVideo): void => {
+    setSideTabs((prev) => addSideTab(prev, { kind: 'video', id: video.id, start: video.start }))
+  }
+
+  const closeSideBySide = (): void => setSideTabs(EMPTY_SIDE_TABS)
+  const stepSide = useCallback((delta: number): void => {
+    setSideTabs((prev) => stepSideTab(prev, delta))
+  }, [])
+
+  // Dépôt sur la zone principale : une note ou un PDF de la barre latérale, un fichier du PC, un lien
+  // YouTube. Capté sur la fenêtre (en capture) d'après la position de la souris, sans zone ajoutée
+  // pendant le glisser ; les aperçus et webviews ne captent plus la souris pendant ce temps
+  // (html.nf-dragging), sinon ils avalent le dépôt. Tiers gauche « remplacer ici », reste « à côté ».
+  const [isItemDragging, setIsItemDragging] = useState(false)
+  const [dropZone, setDropZone] = useState<DropZone | null>(null)
+  const dropAreaRef = useRef<HTMLDivElement>(null)
+  const dropHandlerRef = useRef<(dt: DataTransfer, zone: DropZone) => Promise<void>>(
+    async () => undefined
+  )
+  const hasOpenNoteRef = useRef(false)
+  useEffect(() => {
+    let lastZone: DropZone | null = null
+    const zoneOf = (e: DragEvent): DropZone | null => {
+      const area = dropAreaRef.current
+      if (!area) return null
+      // Panneau qui reçoit lui-même ses dépôts (assistants : pièces jointes)
+      const own = area.querySelectorAll<HTMLElement>('[data-own-drop]')
+      for (const el of Array.from(own)) {
+        const r = el.getBoundingClientRect()
+        if (
+          r.width > 0 &&
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom
+        ) {
+          return null
+        }
+      }
+      const r = area.getBoundingClientRect()
+      return dropZoneAt(e.clientX, e.clientY, r, hasOpenNoteRef.current)
+    }
+    const setZone = (zone: DropZone | null): void => {
+      if (zone === lastZone) return
+      lastZone = zone
+      setDropZone(zone)
+    }
+    const stop = (): void => {
+      document.documentElement.classList.remove('nf-dragging')
+      setIsItemDragging(false)
+      setZone(null)
+    }
+    const onEnter = (e: DragEvent): void => {
+      if (!acceptsDrag(Array.from(e.dataTransfer?.types || []))) return
+      document.documentElement.classList.add('nf-dragging')
+      setIsItemDragging(true)
+    }
+    const onOver = (e: DragEvent): void => {
+      if (!acceptsDrag(Array.from(e.dataTransfer?.types || []))) return
+      document.documentElement.classList.add('nf-dragging')
+      const zone = zoneOf(e)
+      setZone(zone)
+      if (!zone) return // barre latérale : son propre glisser (ranger dans un dossier)
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+    }
+    const onLeave = (e: DragEvent): void => {
+      // Sortie de la fenêtre seulement (pas le passage d'un élément à l'autre)
+      const out =
+        e.clientX <= 0 ||
+        e.clientY <= 0 ||
+        e.clientX >= window.innerWidth ||
+        e.clientY >= window.innerHeight
+      if (out) stop()
+    }
+    const onDrop = (e: DragEvent): void => {
+      const dt = e.dataTransfer
+      const zone = dt && acceptsDrag(Array.from(dt.types)) ? zoneOf(e) : null
+      stop()
+      if (!zone || !dt) return
+      // Avant Monaco, l'aperçu ou tout autre écouteur de la zone
+      e.preventDefault()
+      e.stopPropagation()
+      void dropHandlerRef.current(dt, zone)
+    }
+    window.addEventListener('dragenter', onEnter, true)
+    window.addEventListener('dragover', onOver, true)
+    window.addEventListener('dragleave', onLeave, true)
+    window.addEventListener('drop', onDrop, true)
+    window.addEventListener('dragend', stop, true)
+    return () => {
+      window.removeEventListener('dragenter', onEnter, true)
+      window.removeEventListener('dragover', onOver, true)
+      window.removeEventListener('dragleave', onLeave, true)
+      window.removeEventListener('drop', onDrop, true)
+      window.removeEventListener('dragend', stop, true)
+      document.documentElement.classList.remove('nf-dragging')
+    }
+  }, [])
+
+  const handleEditorDrop = async (dt: DataTransfer, zone: DropZone): Promise<void> => {
+    // Tout est lu tout de suite : le DataTransfer n'est plus lisible après l'événement
+    const notePath = dt.getData('application/x-note-path')
+    const link = dt.getData('text/uri-list') || dt.getData('text/plain')
+    const droppedFiles = Array.from(dt.files || [])
+    if (notePath) {
+      if (zone === 'side' && currentFile && notePath !== currentFile) handleOpenSideBySide(notePath)
+      else {
+        setActiveView('all')
+        setSelectedFiles([notePath])
+      }
+      return
+    }
+    // Vidéo : toujours à côté (l'éditeur n'affiche pas de vidéo)
+    const video = link ? parseYouTubeLink(link) : null
+    if (video) {
+      handleOpenSideVideo(video)
+      return
+    }
+    if (droppedFiles.length > 0) {
+      const slash = currentFile.lastIndexOf('/')
+      const folder = slash === -1 ? '' : currentFile.slice(0, slash)
+      if (zone === 'here' || !currentFile) {
+        await importDroppedFiles(droppedFiles, folder)
+        return
+      }
+      // Fichier du PC à côté : importé dans le dossier de la note ouverte, puis ouvert à droite
+      const file = droppedFiles[0]
+      try {
+        const rel = await window.api.importDroppedFile(file, folder)
+        if (rel) {
+          await fetchFiles()
+          handleOpenSideBySide(rel)
+        }
+      } catch (err) {
+        notifyApiError(`Import de « ${file.name} »`, err)
+      }
+      return
+    }
+    if (link) showClaudeToast('Lien non pris en charge : déposez une vidéo YouTube')
+  }
+
+  // ⇄ : la note de droite passe à gauche (modifiable), celle de gauche à droite
+  const swapSideBySide = (): void => {
+    const side = sideBySideFile
+    if (!side || !currentFile) return
+    setSideTabs((prev) => replaceActiveFile(prev, currentFile))
+    setActiveView('all')
+    setSelectedFiles([side])
   }
 
   // Note Action Handlers
@@ -1658,6 +1853,11 @@ function App() {
     selectedFiles.length === 1 && selectedFiles[0] !== '__claude_code__' ? selectedFiles[0] : ''
   const isHtml = currentFile.endsWith('.html') || currentFile.endsWith('.htm')
   const isPdf = currentFile.toLowerCase().endsWith('.pdf')
+  // Dépôt capté par la fenêtre : note ouverte et gestionnaire à jour
+  useEffect(() => {
+    hasOpenNoteRef.current = !!currentFile
+    dropHandlerRef.current = handleEditorDrop
+  })
   const noteWordCount = useMemo(() => countWords(fileContent, isHtml), [fileContent, isHtml])
 
   // Synchroniser le dossier actif pour que les téléchargements (HTML, PDF, etc.) y aillent automatiquement
@@ -1677,6 +1877,14 @@ function App() {
       setLastActiveNote(currentFile)
     }
   }, [currentFile])
+
+  // Extrait PDF envoyé vers la note ouverte : inséré dans le contenu de l'éditeur (puis enregistré par
+  // lui). Écrit directement sur le disque, il était écrasé par la sauvegarde suivante de l'éditeur.
+  const insertIntoOpenNote = (notePath: string, block: string, isHtml: boolean): boolean => {
+    if (!notePath || notePath !== currentFile || loadedContentFile !== currentFile) return false
+    handleContentChange(insertQuoteIntoNoteContent(fileContentRef.current, block, isHtml))
+    return true
+  }
 
   // Navigation vers un document PDF à une page donnée
   const handleOpenPdfLink = useCallback(
@@ -1719,30 +1927,21 @@ function App() {
     [currentFile, files]
   )
 
-  const handleGlobalDrop = async (e: React.DragEvent) => {
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      e.preventDefault()
-      e.stopPropagation()
-      const droppedFiles = Array.from(e.dataTransfer.files)
-      let targetFolder = ''
-      if (currentFile && currentFile.includes('/')) {
-        targetFolder = currentFile.substring(0, currentFile.lastIndexOf('/'))
+  // Fichiers du PC déposés : importés dans le dossier donné, le premier est ouvert
+  const importDroppedFiles = async (droppedFiles: File[], targetFolder: string): Promise<void> => {
+    let firstImported = ''
+    for (const file of droppedFiles) {
+      try {
+        const rel = await window.api.importDroppedFile(file, targetFolder)
+        if (rel && !firstImported) firstImported = rel
+      } catch (err) {
+        notifyApiError(`Import de « ${file.name} »`, err)
       }
-      let firstImported = ''
-      for (const file of droppedFiles) {
-        try {
-          const rel = await window.api.importDroppedFile(file, targetFolder)
-          if (rel && !firstImported) {
-            firstImported = rel
-          }
-        } catch (err) {
-          notifyApiError(`Import de « ${file.name} »`, err)
-        }
-      }
-      if (firstImported) {
-        await fetchFiles()
-        setSelectedFiles([firstImported])
-      }
+    }
+    if (firstImported) {
+      await fetchFiles()
+      setActiveView('all')
+      setSelectedFiles([firstImported])
     }
   }
 
@@ -1880,7 +2079,7 @@ function App() {
     }
     setNoteLoadError((prev) => (prev ? { ...prev, file: remap(prev.file) } : prev))
     setSelectedFiles((prev) => remapMovedPaths(prev, oldPath, newPath))
-    setSideBySideFile((prev) => (prev ? remap(prev) : prev))
+    setSideTabs((prev) => remapSideTabs(prev, remap))
     setLastActiveNote((prev) => (prev ? remap(prev) : prev))
     setLoadedContentFile((prev) => (prev ? remap(prev) : prev))
 
@@ -2190,7 +2389,7 @@ function App() {
         reportUnsavedState()
       }
       setSelectedFiles((prev) => withoutRemovedPaths(prev, deleted))
-      setSideBySideFile((prev) => (insideDeleted(prev, deleted) ? null : prev))
+      setSideTabs((prev) => remapSideTabs(prev, (p) => (insideDeleted(p, deleted) ? null : p)))
       setLastActiveNote((prev) => (insideDeleted(prev, deleted) ? null : prev))
       fetchFiles()
     }
@@ -2236,7 +2435,24 @@ function App() {
 
   // Sortie du plein écran du rendu (inconditionnelle)
   const fullscreenEscapeTimerRef = useRef<number | null>(null)
+
+  // Ctrl+F en plein écran sans avoir cliqué dans la note : le clavier est sur l'app, on ouvre la
+  // recherche de l'aperçu plein écran (celle de l'aperçu normal est relayée par CodeWorkspace)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return
+      const frame = fullscreenHtmlIframeRef.current
+      if (!isRenderFullscreenRef.current || !frame?.contentWindow) return
+      e.preventDefault()
+      frame.focus()
+      frame.contentWindow.postMessage({ type: 'NF_OPEN_FIND' }, '*')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const pendingFullscreenExitRef = useRef<boolean>(false)
   const exitRenderFullscreen = useCallback(() => {
+    pendingFullscreenExitRef.current = false
     if (fullscreenEscapeTimerRef.current !== null) {
       window.clearTimeout(fullscreenEscapeTimerRef.current)
       fullscreenEscapeTimerRef.current = null
@@ -2246,17 +2462,37 @@ function App() {
     setShowAIInFullscreen(false)
   }, [])
 
+  const requestFullscreenExit = useCallback(() => {
+    if (!isRenderFullscreenRef.current) return
+    if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {
+      pendingFullscreenExitRef.current = true
+      fullscreenHtmlIframeRef.current.contentWindow.postMessage(
+        { type: 'NF_ESCAPE_PRESSED' },
+        '*'
+      )
+      if (fullscreenEscapeTimerRef.current === null) {
+        fullscreenEscapeTimerRef.current = window.setTimeout(() => {
+          fullscreenEscapeTimerRef.current = null
+          if (isRenderFullscreenRef.current) {
+            exitRenderFullscreen()
+          }
+        }, 350)
+      }
+      return
+    }
+    exitRenderFullscreen()
+  }, [isHtml, exitRenderFullscreen])
+
   // Bascule du plein écran du rendu (Ctrl+F)
   const handleToggleRenderFullscreen = useCallback(() => {
-    setIsRenderFullscreen((prev) => {
-      const next = !prev
-      isRenderFullscreenRef.current = next
-      if (next) {
-        setShowAIInFullscreen(false) // 100% pleine largeur à l'entrée, ne se rétracte jamais !
-      }
-      return next
-    })
-  }, [])
+    if (isRenderFullscreenRef.current) {
+      requestFullscreenExit()
+      return
+    }
+    isRenderFullscreenRef.current = true
+    setIsRenderFullscreen(true)
+    setShowAIInFullscreen(false) // 100% pleine largeur à l'entrée, ne se rétracte jamais !
+  }, [requestFullscreenExit])
 
   // Bascule unifiée et intelligente de l'IA (en plein écran, dans un fichier ou à l'accueil)
   // L'anti-rebond de 250ms empêche les doubles déclenchements simultanés (IPC Electron + événement DOM)
@@ -2308,24 +2544,8 @@ function App() {
         if (isRenderFullscreenRef.current) {
           e.preventDefault()
           e.stopPropagation()
-          if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {
-            fullscreenHtmlIframeRef.current.contentWindow.postMessage(
-              { type: 'NF_ESCAPE_PRESSED' },
-              '*'
-            )
-            if (!previewKeepsEscape() && fullscreenEscapeTimerRef.current === null) {
-              fullscreenEscapeTimerRef.current = window.setTimeout(() => {
-                fullscreenEscapeTimerRef.current = null
-                if (isRenderFullscreenRef.current) {
-                  captureCurrentFullscreenScroll()
-                  exitRenderFullscreen()
-                }
-              }, 90)
-            }
-          } else {
-            captureCurrentFullscreenScroll()
-            exitRenderFullscreen()
-          }
+          captureCurrentFullscreenScroll()
+          requestFullscreenExit()
           return
         }
       }
@@ -2399,6 +2619,10 @@ function App() {
         lastFullscreenEmittedHtmlRef.current = newHtml
         // Plus de normalisation automatique (inactivité, blur) : seul Shift+Alt+F reformate la note
         handleContentChange(newHtml)
+        if (pendingFullscreenExitRef.current) {
+          captureCurrentFullscreenScroll()
+          exitRenderFullscreen()
+        }
       } else if (message.type === 'OPEN_PDF_PAGE') {
         handleOpenPdfLink(message.href)
       } else if (message.type === 'NF_RENDER_MATH') {
@@ -2418,10 +2642,48 @@ function App() {
           } catch {
             parsedSpec = null
           }
+        } else if (message.tableHtml) {
+          parsedSpec = inferChartSpecFromTableHtml(message.tableHtml)
         } else if (message.rawData !== undefined) {
           parsedSpec = { rawData: message.rawData }
         }
         setFullscreenChartModal({ open: true, initialSpec: parsedSpec, editId: message.editId })
+      } else if (message.type === 'NF_INLINE_REQUEST') {
+        // L'aperçu normal est servi par CodeWorkspace
+        if (!fromFullscreen) return
+        void answerPreviewInlineRequest(
+          fullscreenHtmlIframeRef.current?.contentWindow,
+          message,
+          isCopilotEnabledRef.current
+        )
+      } else if (message.type === 'NF_RESIZE_CHART') {
+        if (!fromFullscreen) return
+        try {
+          const parsed = JSON.parse(message.chartSpec) as ChartSpec
+          const html = renderChartFigureHtml({
+            ...parsed,
+            width: message.width,
+            height: message.height
+          })
+          fullscreenHtmlIframeRef.current?.contentWindow?.postMessage(
+            { type: 'NF_INSERT_CHART', html, editId: message.editId },
+            '*'
+          )
+        } catch {
+          // ignore malformed chart spec
+        }
+      } else if (message.type === 'NF_UPDATE_CHART') {
+        if (!fromFullscreen) return
+        try {
+          const parsed = JSON.parse(message.chartSpec) as ChartSpec
+          const html = renderChartFigureHtml(parsed)
+          fullscreenHtmlIframeRef.current?.contentWindow?.postMessage(
+            { type: 'NF_INSERT_CHART', html, editId: message.editId },
+            '*'
+          )
+        } catch {
+          // ignore malformed chart spec
+        }
       }
     }
 
@@ -2447,16 +2709,7 @@ function App() {
       if (previewKeepsEscape()) return
       if (isRenderFullscreenRef.current) {
         if (isHtml && fullscreenHtmlIframeRef.current?.contentWindow) {
-          fullscreenHtmlIframeRef.current.contentWindow.postMessage(
-            { type: 'NF_ESCAPE_PRESSED' },
-            '*'
-          )
-          if (fullscreenEscapeTimerRef.current === null) {
-            fullscreenEscapeTimerRef.current = window.setTimeout(() => {
-              fullscreenEscapeTimerRef.current = null
-              if (isRenderFullscreenRef.current) exitRenderFullscreen()
-            }, 90)
-          }
+          requestFullscreenExit()
           return
         }
         if (currentFile) {
@@ -2770,16 +3023,40 @@ function App() {
         }
         break
       case 'cycle-editor-mode':
+        setReaderMode(false)
         setEditorMode((prev) => (prev === 'edit' ? 'live' : prev === 'live' ? 'preview' : 'edit'))
         break
       case 'mode-code':
+        setReaderMode(false)
         setEditorMode('edit')
         break
       case 'mode-split':
+        setReaderMode(false)
         setEditorMode('live')
         break
       case 'mode-preview':
+        setReaderMode(false)
         setEditorMode('preview')
+        break
+      case 'toggle-reader': {
+        const next = !readerMode
+        setReaderMode(next)
+        showClaudeToast(
+          next ? 'Mode lecture : Ctrl+Maj+M pour modifier à nouveau' : 'Mode lecture désactivé'
+        )
+        break
+      }
+      case 'side-next':
+      case 'side-prev':
+        if (sideTabs.tabs.length < 2) {
+          showClaudeToast(
+            sideTabs.tabs.length === 0
+              ? 'Aucun élément ouvert à côté'
+              : 'Un seul élément ouvert à côté'
+          )
+          break
+        }
+        stepSide(actionId === 'side-next' ? 1 : -1)
         break
       case 'open-history':
         if (currentFile && !isPdf) setIsHistoryOpen(true)
@@ -2837,14 +3114,16 @@ function App() {
         void sendToClaude(fileContent)
         break
       case 'zoom-in':
-        applyZoom((prev) => prev + 10)
-        break
       case 'zoom-out':
-        applyZoom((prev) => prev - 10)
+      case 'zoom-reset': {
+        // Un lecteur PDF visé (dernier cliqué, ou le principal) zoome lui-même ; sinon, zoom des notes
+        const dir = actionId === 'zoom-in' ? 'in' : actionId === 'zoom-out' ? 'out' : 'reset'
+        const pdfZoom = new CustomEvent('nf-pdf-zoom', { detail: dir, cancelable: true })
+        window.dispatchEvent(pdfZoom)
+        if (pdfZoom.defaultPrevented) break
+        applyZoom(dir === 'in' ? (prev) => prev + 10 : dir === 'out' ? (prev) => prev - 10 : 100)
         break
-      case 'zoom-reset':
-        applyZoom(100)
-        break
+      }
       case 'open-settings':
         setIsSettingsOpen((prev) => !prev)
         break
@@ -3672,16 +3951,9 @@ function App() {
       lastFullscreenMutationTimeRef.current = 0
       return PREVIEW_LOADING_SRCDOC
     }
-    // Si la modification provient directement de l'iframe plein écran, figer le srcDoc pour ne pas
-    // recharger l'iframe, mais seulement pour la même note
-    const isRecentlyEditedInFullscreen = Date.now() - lastFullscreenMutationTimeRef.current < 3000
-    if (
-      lastFullscreenSrcDocRef.current &&
-      fullscreenSrcDocFileRef.current === currentFile &&
-      (isRecentlyEditedInFullscreen ||
-        (lastFullscreenEmittedHtmlRef.current &&
-          fileContent === lastFullscreenEmittedHtmlRef.current))
-    ) {
+    // Tant que l'utilisateur reste en plein écran sur la même note, ne jamais recharger
+    // l'iframe (l'iframe plein écran est la source directe des modifications).
+    if (lastFullscreenSrcDocRef.current && fullscreenSrcDocFileRef.current === currentFile) {
       return lastFullscreenSrcDocRef.current
     }
 
@@ -3702,13 +3974,16 @@ function App() {
       savedRatio,
       savedScrollY,
       snippets,
-      true,
-      currentFile || ''
+      !readerMode,
+      currentFile || '',
+      // Jetons à part : l'aperçu caché sous le plein écran se rend à chaque pause de frappe et faisait
+      // expirer celui du plein écran (figé), dont toute la saisie était alors refusée puis perdue
+      'fullscreen'
     )
     lastFullscreenSrcDocRef.current = prepared
     fullscreenSrcDocFileRef.current = currentFile
     return prepared
-  }, [fileContent, currentFile, snippets, loadedContentFile, isRenderFullscreen])
+  }, [fileContent, currentFile, snippets, loadedContentFile, isRenderFullscreen, readerMode])
 
   return (
     <div
@@ -3725,18 +4000,6 @@ function App() {
         overflow: 'hidden'
       }}
     >
-      {!isRenderFullscreen && (
-        <TitleBar
-          noteName={
-            currentFile
-              ? currentFile
-                  .split('/')
-                  .pop()
-                  ?.replace(/\.(html|htm|md|pdf)$/i, '')
-              : undefined
-          }
-        />
-      )}
       <div
         style={{
           display: 'flex',
@@ -3814,6 +4077,7 @@ function App() {
           onEmptyTrash={handleEmptyTrash}
           draftsCount={draftFiles.length}
           onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenExtensions={() => setIsExtensionsOpen(true)}
           onOpenSearch={() => setIsSearchOpen(true)}
           onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           width={sidebarWidth}
@@ -3842,6 +4106,7 @@ function App() {
         />
       )}
       <div
+        ref={dropAreaRef}
         style={{
           flex: 1,
           minWidth: 0,
@@ -3853,39 +4118,15 @@ function App() {
           overflow: 'hidden'
         }}
       >
-        {/* Floating Sidebar Toggle when sidebar is collapsed */}
-        {isSidebarCollapsed && (
-          <button
-            onClick={() => setIsSidebarCollapsed(false)}
-            title="Afficher la barre latérale (Ctrl+B)"
-            style={{
-              position: 'absolute',
-              top: '12px',
-              left: '12px',
-              zIndex: 9999,
-              backgroundColor: 'var(--element-bg)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '6px',
-              color: 'var(--text-secondary)',
-              padding: '6px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.4)'
-            }}
-          >
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <path d="M9 3v18" />
-            </svg>
-          </button>
+        {/* Glisser en cours : où le dépôt va s'ouvrir (repère seulement, le dépôt est capté par la fenêtre) */}
+        {isItemDragging && dropZone && (
+          <div className="nf-drop" aria-hidden="true">
+            {(currentFile ? (['here', 'side'] as const) : (['here'] as const)).map((zone) => (
+              <div key={zone} className={'nf-drop-zone ' + zone + (dropZone === zone ? ' on' : '')}>
+                {zone === 'here' ? (currentFile ? 'Remplacer ici' : 'Ouvrir') : 'Ouvrir à côté'}
+              </div>
+            ))}
+          </div>
         )}
         {/* YouTube Workspace (avec support multi-onglets et lecture continue en arrière-plan) */}
         {hasOpenedYouTube && (
@@ -4588,11 +4829,6 @@ function App() {
                     onKeyDownCapture={!isHtml && !isPdf ? handleEditorKeyDown : undefined}
                     onKeyUp={!isHtml && !isPdf ? handleKeyUp : undefined}
                     onClick={!isHtml && !isPdf ? handleClick : undefined}
-                    onDragOver={(e) => {
-                      e.preventDefault()
-                      e.dataTransfer.dropEffect = 'copy'
-                    }}
-                    onDrop={handleGlobalDrop}
                   >
                     {/* Panneau Plan du document (Outline) - position Gauche */}
                     {isOutlineOpen && !isPdf && outlinePosition === 'left' && (
@@ -4673,6 +4909,7 @@ function App() {
                           lastActiveNote={lastActiveNote}
                           allNotes={files}
                           onShowToast={showClaudeToast}
+                          onInsertIntoNote={insertIntoOpenNote}
                         />
                       ) : noteLoadError && noteLoadError.file === currentFile ? (
                         <UnreadableNotePanel
@@ -4698,7 +4935,14 @@ function App() {
                             noteTitle={getNoteTitle()}
                             onTitleChange={handleTitleChange}
                             editorMode={editorMode}
-                            onChangeEditorMode={(mode) => setEditorMode(mode)}
+                            onChangeEditorMode={(mode) => {
+                              setReaderMode(false)
+                              setEditorMode(mode)
+                            }}
+                            readerMode={isHtml && readerMode}
+                            onToggleReaderMode={
+                              isHtml ? () => runShortcutAction('toggle-reader') : undefined
+                            }
                             onToggleEditorMode={() =>
                               setEditorMode((prev) => (prev === 'preview' ? 'live' : 'preview'))
                             }
@@ -4741,18 +4985,23 @@ function App() {
                             onOpenExport={() => setIsExportOpen(true)}
                             isCopilotEnabled={isCopilotEnabled}
                             onToggleCopilot={() => {
-                              setIsCopilotEnabled((prev) => {
-                                const next = !prev
-                                try {
-                                  localStorage.setItem('copilot_enabled', String(next))
-                                } catch (err) {
-                                  console.debug('[App]', err)
-                                }
-                                showClaudeToast(
-                                  next ? 'Copilote IA activé' : 'Copilote IA désactivé'
-                                )
-                                return next
-                              })
+                              const next = !isCopilotEnabled
+                              setIsCopilotEnabled(next)
+                              try {
+                                localStorage.setItem('copilot_enabled', String(next))
+                              } catch (err) {
+                                console.debug('[App]', err)
+                              }
+                              // Même réglage que l'interrupteur de la fenêtre Extensions
+                              const saving = window.api?.saveInlineAiConfig?.({ enabled: next })
+                              saving?.catch((err: unknown) =>
+                                notifyApiError('Suggestions en ligne', err)
+                              )
+                              showClaudeToast(
+                                next
+                                  ? 'Suggestions en ligne activées'
+                                  : 'Suggestions en ligne désactivées'
+                              )
                             }}
                             isOutlineOpen={isOutlineOpen}
                             onToggleOutline={handleToggleOutline}
@@ -4769,8 +5018,12 @@ function App() {
                               onChange={handleContentChange}
                               currentFilePath={currentFile}
                               contentFilePath={loadedContentFile}
-                              editorMode={editorMode}
-                              onChangeEditorMode={(mode) => setEditorMode(mode)}
+                              editorMode={readerMode ? 'preview' : editorMode}
+                              readerMode={readerMode}
+                              onChangeEditorMode={(mode) => {
+                                setReaderMode(false)
+                                setEditorMode(mode)
+                              }}
                               onOpenInBrowser={
                                 window.api?.openInBrowser
                                   ? () =>
@@ -5021,6 +5274,58 @@ function App() {
                         </>
                       )}
                     </div>
+
+                    {/* Côte à côte : poignée de largeur puis panneau de droite (PDF, note, YouTube) */}
+                    {sideTabs.tabs.length > 0 && (
+                      <>
+                        <div
+                          role="separator"
+                          aria-orientation="vertical"
+                          aria-label="Largeur du côte à côte"
+                          onMouseDown={(e) => {
+                            e.preventDefault()
+                            setIsSideBySideDragging(true)
+                          }}
+                          style={{
+                            width: '6px',
+                            flex: 'none',
+                            cursor: 'col-resize',
+                            background: isSideBySideDragging
+                              ? 'var(--accent-color)'
+                              : 'var(--border-subtle)'
+                          }}
+                        />
+                        <div
+                          style={{
+                            width: `${100 - sideBySideRatio}%`,
+                            minWidth: '260px',
+                            flex: 'none',
+                            height: '100%'
+                          }}
+                        >
+                          <SideBySidePanel
+                            state={sideTabs}
+                            fileVersion={(path) => findNode(treeNodes, path)?.mtime}
+                            snippets={snippets}
+                            onSelect={(i) => setSideTabs((prev) => ({ ...prev, active: i }))}
+                            onStep={stepSide}
+                            onCloseTab={(i) => setSideTabs((prev) => closeSideTab(prev, i))}
+                            onCloseAll={closeSideBySide}
+                            onSwap={sideBySideFile && currentFile ? swapSideBySide : undefined}
+                            onShowToast={showClaudeToast}
+                            activeNote={isPdf ? lastActiveNote : currentFile || lastActiveNote}
+                            allNotes={files}
+                            onInsertIntoNote={insertIntoOpenNote}
+                          />
+                        </div>
+                        {/* Pendant le glisser, les iframes et webviews ne doivent pas capter la souris */}
+                        {isSideBySideDragging && (
+                          <div
+                            style={{ position: 'fixed', inset: 0, zIndex: 99998, cursor: 'col-resize' }}
+                          />
+                        )}
+                      </>
+                    )}
 
                     {/* Panneau Plan du document (Outline) - position Droite */}
                     {isOutlineOpen && !isPdf && outlinePosition === 'right' && (
@@ -5300,6 +5605,8 @@ function App() {
 
             {/* Panneau IA Omniprésent & Persistant (3 instances simultanées, ne recharge JAMAIS) */}
             <div
+              // Ses assistants reçoivent eux-mêmes les fichiers déposés (pièces jointes)
+              data-own-drop="true"
               style={
                 isRenderFullscreen
                   ? {
@@ -5688,6 +5995,7 @@ function App() {
         notesCount={files.length}
         onEmptyTrash={() => window.api.emptyTrash()}
       />
+      <ExtensionsModal isOpen={isExtensionsOpen} onClose={() => setIsExtensionsOpen(false)} />
 
       {/* Custom Confirm Delete Modal (Pixel-perfect to reference screenshot) */}
       {notesToDelete.length > 0 && (
@@ -6796,6 +7104,14 @@ function App() {
         </div>
       )}
       </div>
+      {/* Boutons de la fenêtre : en dernier dans le document. Electron applique les zones « déplacer »
+          et « cliquable » dans l'ordre du document ; placés avant les en-têtes (zones de déplacement),
+          ils étaient recouverts par elles et le clic déplaçait la fenêtre au lieu d'agir */}
+      {!isRenderFullscreen && (
+        <TitleBar
+          onShowSidebar={isSidebarCollapsed ? () => setIsSidebarCollapsed(false) : undefined}
+        />
+      )}
     </div>
   )
 }

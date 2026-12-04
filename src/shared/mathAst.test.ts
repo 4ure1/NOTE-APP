@@ -5,6 +5,7 @@ import {
   serializeMathAst,
   type MathSlot
 } from './mathAst'
+import { MATH_CATALOG } from './mathCatalog'
 
 const txt = (value: string): MathSlot => (value ? [{ kind: 'text', value }] : [])
 
@@ -86,5 +87,60 @@ describe('mathAst', () => {
 
   it('retourne null sur une macro TeX exotique non prise en charge (fallback TeX)', () => {
     expect(parseTexToAst('\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}')).toBeNull()
+  })
+
+  // Écriture inverse stable : relire puis réécrire ne change pas le sens (espaces et accolades simples mis à part)
+  const same = (tex: string): string => {
+    const ast = parseTexToAst(tex)
+    expect(ast, tex).not.toBeNull()
+    return serializeMathAst(ast!)
+  }
+  const squash = (s: string): string => s.replace(/\s+/g, '').replace(/\{([^{}\\])\}/g, '$1')
+  const r = String.raw
+
+  it('garde les commandes inconnues ou usuelles au lieu de refuser toute la formule', () => {
+    for (const tex of [
+      r`P(A \mid B)`,
+      r`\lim_{x \to 0} \frac{\sin x}{x}`,
+      r`\ln(x) + \log_2 n`,
+      r`a \circ b \Rightarrow c`,
+      r`\boxed{x+1}`,
+      r`\color{red}{x}`,
+      r`\overset{def}{=}`,
+      r`x \equiv 1 \pmod{n}`,
+      r`\mathrm{d}x`,
+      r`\displaystyle \sum_{i} x_i`,
+      r`\lfloor x \rfloor`
+    ]) {
+      expect(squash(same(tex)), tex).toBe(squash(tex))
+    }
+  })
+
+  it('garde une espace entre une fonction et la lettre qui suit', () => {
+    expect(same(r`\sin x`)).toBe(r`\sin x`)
+    expect(same(r`\mathbb{E}[X]`)).toBe(r`\mathbb{E}[X]`)
+  })
+
+  it('garde les accolades d’ensemble et les caractères réservés échappés', () => {
+    expect(same(r`\{1,2\}`)).toBe(r`\{1,2\}`)
+    expect(same(r`50\%`)).toBe(r`50\%`)
+    expect(same(r`\left\{ x \right\}`)).toBe(r`\left\{ x \right\}`)
+  })
+
+  it('accepte les arguments d’un seul caractère', () => {
+    expect(same(r`\frac12`)).toBe(r`\frac{1}{2}`)
+    expect(same(r`\sqrt x`)).toBe(r`\sqrt{x}`)
+  })
+
+  it('matrice : pas de ligne vide pour un saut de ligne final', () => {
+    const ast = parseTexToAst(r`\begin{pmatrix} a & b \\ c & d \\ \end{pmatrix}`)
+    expect(ast && ast[0].kind === 'matrix' && ast[0].rows.length).toBe(2)
+  })
+
+  it('toutes les formules du catalogue se relisent', () => {
+    for (const item of MATH_CATALOG) {
+      if (/\$\{?\d/.test(item.tex)) continue
+      expect(parseTexToAst(item.tex), item.id).not.toBeNull()
+    }
   })
 })

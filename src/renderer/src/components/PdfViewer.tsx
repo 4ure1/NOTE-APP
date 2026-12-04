@@ -1,9 +1,18 @@
-import React, { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
+import React, {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  useId,
+  type ReactNode
+} from 'react'
 import Modal from './Modal'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import { describeApiError, notifyApiError, ensureSuccess } from '../utils/apiError'
+import { anchoredScroll, stepPdfScale } from '../utils/zoomAnchor'
 import { LocalCMapReaderFactory } from '../utils/pdfCMaps'
 import {
   PdfIcon,
@@ -21,6 +30,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   PinIcon,
+  SearchIcon,
   XIcon
 } from './Icons'
 import {
@@ -31,8 +41,18 @@ import {
   formatPdfQuoteBlock,
   insertQuoteIntoNoteContent,
   upsertAnnotation,
-  removeAnnotation
+  removeAnnotation,
+  findAnnotationAt
 } from '../utils/pdfAnnotations'
+import {
+  buildPdfHits,
+  findTextMatches,
+  firstHitFromPage,
+  pageTextFromItems,
+  pieceAt,
+  stepHit,
+  type PdfSearchHit
+} from '../utils/pdfSearch'
 
 // Configurer le worker PDF.js
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
@@ -54,6 +74,11 @@ export interface PdfViewerProps {
   isSideBySide?: boolean
   onOpenSideBySide?: () => void
   onShowToast?: (message: string) => void
+  /**
+   * Note de destination ouverte dans l'éditeur : l'extrait y est inséré par l'éditeur (renvoie true).
+   * Écrit directement sur le disque, il était écrasé par la sauvegarde suivante de l'éditeur.
+   */
+  onInsertIntoNote?: (notePath: string, block: string, isHtml: boolean) => boolean
 }
 
 function formatBytes(bytes?: number): string {
@@ -62,6 +87,13 @@ function formatBytes(bytes?: number): string {
   const sizes = ['o', 'Ko', 'Mo', 'Go']
   const i = Math.floor(Math.log(bytes) / Math.log(k))
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
+}
+
+/** Où ouvrir le menu d'un surlignage (coordonnées d'écran de son premier rectangle). */
+interface HighlightAnchor {
+  left: number
+  top: number
+  width: number
 }
 
 function createAnnotationId(): string {
@@ -77,7 +109,8 @@ function PdfPageCanvas({
   darkMode,
   annotations,
   onVisible,
-  onHighlightClick
+  onHighlightClick,
+  onTextLayerReady
 }: {
   pdfDoc: pdfjsLib.PDFDocumentProxy
   pageNumber: number
@@ -86,7 +119,9 @@ function PdfPageCanvas({
   darkMode: boolean
   annotations: PdfAnnotation[]
   onVisible?: (pageNumber: number) => void
-  onHighlightClick: (ann: PdfAnnotation, e: React.MouseEvent) => void
+  onHighlightClick: (ann: PdfAnnotation, anchor: HighlightAnchor) => void
+  /** Couche de texte (re)dessinée : la recherche y repose ses repères. */
+  onTextLayerReady?: (pageNumber: number, layer: HTMLElement) => void
 }): ReactNode {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -99,6 +134,10 @@ function PdfPageCanvas({
   const [isInView, setIsInView] = useState(false)
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null)
   const textLayerTaskRef = useRef<pdfjsLib.TextLayer | null>(null)
+  const onTextLayerReadyRef = useRef(onTextLayerReady)
+  useEffect(() => {
+    onTextLayerReadyRef.current = onTextLayerReady
+  }, [onTextLayerReady])
 
   // Observer pour détecter quand la page est proche de l'écran (rendu lazy)
   useEffect(() => {
@@ -136,14 +175,17 @@ function PdfPageCanvas({
     if (!isInView) return
     let active = true
 
-    // Débouncing court (40ms) pour éviter les re-rendus en boucle et annulations saccadées pendant le pinch-to-zoom
+    // Pendant un zoom continu (molette, pincement), l'ancienne image est seulement étirée par le CSS :
+    // la page n'est redessinée qu'une fois le geste posé (sinon un rendu complet par cran, saccadé)
     const timer = setTimeout(async (): Promise<void> => {
       try {
         const page = await pdfDoc.getPage(pageNumber)
         if (!active || !canvasRef.current) return
 
         const canvas = canvasRef.current
-        const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d')
+        // Rendu hors écran, puis recopié d'un coup : la page ne passe jamais par un blanc
+        const off = document.createElement('canvas')
+        const ctx = off.getContext('2d', { alpha: false }) || off.getContext('2d')
         if (!ctx) return
 
         // Annuler le rendu précédent s'il était en cours
@@ -160,12 +202,8 @@ function PdfPageCanvas({
         const viewport = page.getViewport({ scale, rotation })
 
         // Dimensions physiques en pixels pour le bitmap (ultra-haute résolution)
-        canvas.width = Math.floor(viewport.width * dpr)
-        canvas.height = Math.floor(viewport.height * dpr)
-
-        // Dimensions logiques CSS
-        canvas.style.width = `${Math.floor(viewport.width)}px`
-        canvas.style.height = `${Math.floor(viewport.height)}px`
+        off.width = Math.floor(viewport.width * dpr)
+        off.height = Math.floor(viewport.height * dpr)
 
         ctx.imageSmoothingEnabled = true
         ctx.imageSmoothingQuality = 'high'
@@ -180,6 +218,10 @@ function PdfPageCanvas({
         renderTaskRef.current = task
         await task.promise
         if (active) {
+          canvas.width = off.width
+          canvas.height = off.height
+          const visible = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d')
+          visible?.drawImage(off, 0, 0)
           setIsRendered(true)
 
           // Rendu de la couche de texte PDF.js pour permettre la sélection de texte
@@ -202,6 +244,9 @@ function PdfPageCanvas({
                 })
                 textLayerTaskRef.current = textLayer
                 await textLayer.render()
+                if (active && textLayerRef.current) {
+                  onTextLayerReadyRef.current?.(pageNumber, textLayerRef.current)
+                }
               }
             } catch (textErr: unknown) {
               const errName = (textErr as { name?: string })?.name
@@ -217,7 +262,7 @@ function PdfPageCanvas({
           console.warn(`Erreur rendu page ${pageNumber}:`, err)
         }
       }
-    }, 40)
+    }, 140)
 
     return (): void => {
       active = false
@@ -242,6 +287,32 @@ function PdfPageCanvas({
   const scaledWidth = Math.floor(dimensions.width * scale)
   const scaledHeight = Math.floor(dimensions.height * scale)
   const pageAnnotations = annotations.filter((a) => a.pageNumber === pageNumber)
+
+  // La couche de texte est au-dessus des surlignages (sélection) : un point de la page est rapporté
+  // au surlignage qu'il touche
+  const annotationAtPoint = (clientX: number, clientY: number): PdfAnnotation | null => {
+    const el = containerRef.current
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) return null
+    return findAnnotationAt(
+      annotations,
+      pageNumber,
+      (clientX - r.left) / r.width,
+      (clientY - r.top) / r.height
+    )
+  }
+  const openAnnotation = (ann: PdfAnnotation): void => {
+    const el = containerRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const first = ann.rects[0]
+    onHighlightClick(ann, {
+      left: r.left + (first ? first.x : 0) * r.width,
+      top: r.top + (first ? first.y : 0) * r.height,
+      width: (first ? first.width : 0) * r.width
+    })
+  }
 
   return (
     <div
@@ -288,7 +359,7 @@ function PdfPageCanvas({
                 key={`${ann.id}-${idx}`}
                 onClick={(e): void => {
                   e.stopPropagation()
-                  onHighlightClick(ann, e)
+                  openAnnotation(ann)
                 }}
                 title={`Surligné (${HIGHLIGHT_COLORS[ann.color]?.name || ann.color}) — Cliquer pour options`}
                 style={{
@@ -314,6 +385,20 @@ function PdfPageCanvas({
       <div
         ref={textLayerRef}
         className="textLayer"
+        onClick={(e): void => {
+          // Clic simple (pas la fin d'une sélection) sur un surlignage : ses options
+          const sel = window.getSelection()
+          if (sel && !sel.isCollapsed) return
+          const ann = annotationAtPoint(e.clientX, e.clientY)
+          if (ann) openAnnotation(ann)
+        }}
+        onMouseMove={(e): void => {
+          if (pageAnnotations.length === 0 || e.buttons !== 0) return
+          const over = !!annotationAtPoint(e.clientX, e.clientY)
+          const el = e.currentTarget
+          const cursor = over ? 'pointer' : ''
+          if (el.style.cursor !== cursor) el.style.cursor = cursor
+        }}
         style={{
           position: 'absolute',
           inset: 0,
@@ -349,6 +434,50 @@ function PdfPageCanvas({
   )
 }
 
+// Lecteur PDF visé par Ctrl + / Ctrl − / Ctrl+0 (événement 'nf-pdf-zoom' de l'app) : le dernier cliqué,
+// sinon le lecteur principal (pas celui du panneau côte à côte)
+let activePdfViewerId = ''
+// Lecteur sous la souris : prioritaire pour Ctrl + / Ctrl − (côte à côte, on vise ce qu'on regarde)
+let hoveredPdfViewerId = ''
+
+function isTargetViewer(viewerId: string, isSideBySide: boolean): boolean {
+  if (hoveredPdfViewerId) return hoveredPdfViewerId === viewerId
+  if (activePdfViewerId) return activePdfViewerId === viewerId
+  return !isSideBySide
+}
+
+const NO_FIND_HITS: PdfSearchHit[] = []
+
+// Fenêtre « Envoyer l'extrait vers une note » : couleurs du thème, tons neutres (pas de halo ni de
+// fond bleuté), l'accent seulement pour le choix actif et le bouton principal
+const SEND_TO_NOTE_CSS = `
+.nf-sq{display:flex;flex-direction:column;gap:14px;padding:18px 18px 16px;color:var(--text-primary);font-size:var(--fs-sm);}
+.nf-sq-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
+.nf-sq-head h3{margin:0;font-size:var(--fs-lg);font-weight:600;color:var(--text-strong);}
+.nf-sq-head p{margin:3px 0 0;color:var(--text-muted);font-size:var(--fs-xs);}
+.nf-sq-x{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;border:0;background:transparent;color:var(--text-muted);cursor:pointer;}
+.nf-sq-x:hover{background:var(--element-bg-hover);color:var(--text-strong);}
+.nf-sq-quote{margin:0;max-height:120px;overflow:auto;padding:10px 12px;border-radius:8px;background:var(--surface-sunken);border:1px solid var(--border-subtle);color:var(--text-secondary);font-style:italic;line-height:1.55;white-space:pre-wrap;}
+.nf-sq-field{display:flex;flex-direction:column;gap:6px;}
+.nf-sq-label{color:var(--text-muted);font-size:var(--fs-xs);font-weight:600;letter-spacing:.03em;text-transform:uppercase;}
+.nf-sq-choice{display:flex;align-items:flex-start;gap:10px;padding:9px 11px;border-radius:9px;border:1px solid var(--border-subtle);background:var(--surface-control);cursor:pointer;}
+.nf-sq-choice:hover{border-color:var(--border-strong);}
+.nf-sq-choice.on{border-color:var(--text-muted);background:var(--element-active);}
+.nf-sq-choice input[type=radio]{margin:2px 0 0;accent-color:var(--accent-color);}
+.nf-sq-choice-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;color:var(--text-strong);}
+.nf-sq-choice-main small{color:var(--text-muted);font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.nf-sq-input{width:100%;box-sizing:border-box;padding:7px 10px;border-radius:7px;border:1px solid var(--border-input);background:var(--surface-input);color:var(--text-primary);font:inherit;outline:none;}
+.nf-sq-input:focus{border-color:var(--text-muted);}
+.nf-sq-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:2px;}
+.nf-sq-hint{color:var(--text-muted);font-size:var(--fs-xs);}
+.nf-sq-hint kbd{font-family:var(--font-mono);font-size:10.5px;padding:1px 5px;border-radius:4px;background:var(--surface-control);border:1px solid var(--border-subtle);}
+.nf-sq-actions{display:flex;gap:8px;}
+.nf-sq-ghost{padding:7px 14px;border-radius:8px;border:1px solid var(--border-subtle);background:transparent;color:var(--text-secondary);font:inherit;cursor:pointer;}
+.nf-sq-ghost:hover{color:var(--text-strong);border-color:var(--border-strong);}
+.nf-sq-primary{padding:7px 18px;border-radius:8px;border:0;background:var(--accent-color);color:#fff;font:inherit;font-weight:600;cursor:pointer;}
+.nf-sq-primary:hover{background:var(--accent-color-hover);}
+`
+
 export default function PdfViewer({
   currentFilePath,
   fileSize,
@@ -361,8 +490,11 @@ export default function PdfViewer({
   onToggleAIWorkspace,
   activeAI = 'claude',
   isResizing = false,
-  onShowToast
+  isSideBySide = false,
+  onShowToast,
+  onInsertIntoNote
 }: PdfViewerProps): ReactNode {
+  const viewerId = useId()
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
   const [numPages, setNumPages] = useState<number>(0)
   const [currentPage, setCurrentPage] = useState<number>(1)
@@ -402,8 +534,57 @@ export default function PdfViewer({
   const [isCreatingNewNote, setIsCreatingNewNote] = useState<boolean>(false)
   const [newNoteName, setNewNoteName] = useState<string>('')
   const [quoteComment, setQuoteComment] = useState<string>('')
+  // Destination de l'extrait : note ouverte, autre note existante ou nouvelle note
+  const [destMode, setDestMode] = useState<'open' | 'other' | 'new'>('open')
 
   const containerRef = useRef<HTMLDivElement>(null)
+  const viewerRootRef = useRef<HTMLDivElement>(null)
+  // Échelle à jour pour la molette (plusieurs crans avant un rendu) et défilement à recaler après rendu
+  const scaleRef = useRef(scale)
+  useEffect(() => {
+    scaleRef.current = scale
+  }, [scale])
+  const zoomAnchorRef = useRef<{
+    left: number
+    top: number
+    mx: number
+    my: number
+    ratio: number
+  } | null>(null)
+  useLayoutEffect(() => {
+    const a = zoomAnchorRef.current
+    const container = containerRef.current
+    zoomAnchorRef.current = null
+    if (!a || !container) return
+    const pos = anchoredScroll(a.left, a.top, a.mx, a.my, a.ratio)
+    container.scrollLeft = pos.left
+    container.scrollTop = pos.top
+  }, [scale])
+
+  // Ctrl + / Ctrl − / Ctrl+0 de l'app : pour ce lecteur s'il est le dernier cliqué (ou le principal)
+  useEffect(() => {
+    const onZoom = (e: Event): void => {
+      if (!isTargetViewer(viewerId, isSideBySide)) return
+      e.preventDefault()
+      const dir = (e as CustomEvent<'in' | 'out' | 'reset'>).detail
+      setScale((prev) => stepPdfScale(prev, dir))
+    }
+    // Clic ailleurs (note, barre latérale) : ce lecteur n'est plus visé
+    const onPointerElsewhere = (e: PointerEvent): void => {
+      const root = viewerRootRef.current
+      if (activePdfViewerId === viewerId && root && !root.contains(e.target as Node)) {
+        activePdfViewerId = ''
+      }
+    }
+    window.addEventListener('nf-pdf-zoom', onZoom)
+    window.addEventListener('pointerdown', onPointerElsewhere, true)
+    return () => {
+      window.removeEventListener('nf-pdf-zoom', onZoom)
+      window.removeEventListener('pointerdown', onPointerElsewhere, true)
+      if (activePdfViewerId === viewerId) activePdfViewerId = ''
+      if (hoveredPdfViewerId === viewerId) hoveredPdfViewerId = ''
+    }
+  }, [viewerId, isSideBySide])
   const touchStartDistRef = useRef<number | null>(null)
   const initialTouchScaleRef = useRef<number>(1.0)
   const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -622,15 +803,39 @@ export default function PdfViewer({
     const container = containerRef.current
     if (!container) return
 
+    // Ctrl+molette prise sur la fenêtre, en capture, d'après la position de la souris : rien de ce qui
+    // est posé entre la souris et les pages (panneau, calque, autre écouteur) ne peut l'intercepter
     const handleWheel = (e: WheelEvent): void => {
-      if (e.ctrlKey) {
-        e.preventDefault()
-        const factor = Math.exp(-e.deltaY * 0.0035)
-        setScale((prev) => {
-          const next = Math.min(Math.max(prev * factor, 0.25), 4.5)
-          return parseFloat(next.toFixed(2))
-        })
+      if (!e.ctrlKey) return
+      const root = viewerRootRef.current
+      if (!root || root.offsetParent === null) return
+      const box = container.getBoundingClientRect()
+      const inside =
+        e.clientX >= box.left &&
+        e.clientX <= box.right &&
+        e.clientY >= box.top &&
+        e.clientY <= box.bottom
+      if (!inside) return
+      e.preventDefault()
+      // Seul le PDF zoome : sans ça, le zoom des notes de l'app changeait aussi (double zoom)
+      e.stopPropagation()
+      activePdfViewerId = viewerId
+      // Un cran de molette (deltaY ≈ 100) ne fait que ±12 % ; le pincement (petits deltas) reste continu
+      const delta = Math.max(-36, Math.min(36, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY))
+      const factor = Math.exp(-delta * 0.0035)
+      const prev = scaleRef.current
+      const next = parseFloat(Math.min(Math.max(prev * factor, 0.25), 4.5).toFixed(2))
+      if (next === prev) return
+      // Zoom centré sur la souris : appliqué après le rendu à la nouvelle échelle
+      zoomAnchorRef.current = {
+        left: container.scrollLeft,
+        top: container.scrollTop,
+        mx: e.clientX - box.left,
+        my: e.clientY - box.top,
+        ratio: next / prev
       }
+      scaleRef.current = next
+      setScale(next)
     }
 
     const handleTouchStart = (e: TouchEvent): void => {
@@ -661,18 +866,18 @@ export default function PdfViewer({
       touchStartDistRef.current = null
     }
 
-    container.addEventListener('wheel', handleWheel, { passive: false })
+    window.addEventListener('wheel', handleWheel, { passive: false, capture: true })
     container.addEventListener('touchstart', handleTouchStart, { passive: false })
     container.addEventListener('touchmove', handleTouchMove, { passive: false })
     container.addEventListener('touchend', handleTouchEnd)
 
     return (): void => {
-      container.removeEventListener('wheel', handleWheel)
+      window.removeEventListener('wheel', handleWheel, { capture: true })
       container.removeEventListener('touchstart', handleTouchStart)
       container.removeEventListener('touchmove', handleTouchMove)
       container.removeEventListener('touchend', handleTouchEnd)
     }
-  }, [scale])
+  }, [scale, viewerId])
 
   // Ajuster le zoom à la largeur du conteneur
   const handleFitWidth = useCallback((): void => {
@@ -787,9 +992,7 @@ export default function PdfViewer({
   }
 
   // Clic sur un surlignage existant
-  const handleHighlightClick = useCallback((ann: PdfAnnotation, e: React.MouseEvent): void => {
-    const target = e.currentTarget as HTMLElement
-    const rect = target.getBoundingClientRect()
+  const handleHighlightClick = useCallback((ann: PdfAnnotation, rect: HighlightAnchor): void => {
     setSelectionPopover(null)
     setActiveHighlight({
       ann,
@@ -852,7 +1055,28 @@ export default function PdfViewer({
       rects: selectionPopover.rects
     })
     setSelectedDestNote(lastActiveNote || '')
+    setDestMode(lastActiveNote ? 'open' : 'other')
+    setIsCreatingNewNote(false)
     setSelectionPopover(null)
+  }
+
+  const chooseDestMode = (mode: 'open' | 'other' | 'new'): void => {
+    setDestMode(mode)
+    setIsCreatingNewNote(mode === 'new')
+    if (mode === 'other' && selectedDestNote === lastActiveNote) setSelectedDestNote('')
+  }
+
+  // Bouton « Insérer » et Entrée : selon la destination choisie
+  const submitSendToNote = (): Promise<void> => {
+    if (destMode === 'open' && lastActiveNote) return handleExecuteSend(lastActiveNote)
+    if (destMode === 'other') {
+      if (!selectedDestNote) {
+        onShowToast?.('Choisissez la note de destination.')
+        return Promise.resolve()
+      }
+      return handleExecuteSend(selectedDestNote)
+    }
+    return handleExecuteSend()
   }
 
   // Exécuter l'insertion de l'extrait dans la note
@@ -883,6 +1107,8 @@ export default function PdfViewer({
         if (window.api?.createNoteWithContent) {
           await window.api.createNoteWithContent(destNote, quoteBlock)
         }
+      } else if (onInsertIntoNote && onInsertIntoNote(destNote, quoteBlock, isHtml)) {
+        // Note ouverte : insérée par l'éditeur (enregistrée par lui)
       } else {
         // Lecture obligatoire : écrire sans elle remplacerait toute la note par la seule citation
         const existingContent = await window.api.readNote(destNote)
@@ -920,6 +1146,243 @@ export default function PdfViewer({
     }
   }
 
+  // Suppr / Retour arrière : supprimer le surlignage dont le menu est ouvert ; Échap : fermer le menu
+  useEffect(() => {
+    if (!activeHighlight) return
+    const onKey = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement | null
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.nodeName)) return
+      // Clic ailleurs depuis (note de gauche, code) : la touche est pour là-bas
+      if (activePdfViewerId !== viewerId) return
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        handleDeleteHighlight(activeHighlight.ann.id)
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setActiveHighlight(null)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  })
+
+  // ── RECHERCHE (Ctrl+F) ─────────────────────────────────────────────
+  // Texte des pages lu par pdf.js (toutes les pages, pas seulement celles affichées) pour compter les
+  // occurrences ; repères posés par l'API CSS Custom Highlight sur les couches de texte affichées,
+  // sans toucher au document.
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [rawFindHits, setFindHits] = useState<PdfSearchHit[]>([])
+  const [findIndex, setFindIndex] = useState(-1)
+  const [findBusy, setFindBusy] = useState(false)
+  const findInputRef = useRef<HTMLInputElement>(null)
+  const pageTextsRef = useRef<Map<number, string>>(new Map())
+  const textLayersRef = useRef<Map<number, HTMLElement>>(new Map())
+  const revealPendingRef = useRef(false)
+  const currentPageRef = useRef(currentPage)
+  useEffect(() => {
+    currentPageRef.current = currentPage
+  }, [currentPage])
+  const highlightName = 'nf-pdf-find-' + viewerId.replace(/[^a-zA-Z0-9_-]/g, '')
+
+  // Nouveau document : textes et couches oubliés
+  useEffect(() => {
+    pageTextsRef.current = new Map()
+    textLayersRef.current = new Map()
+  }, [pdfDoc])
+
+  // Couleurs des repères (une feuille par lecteur : les noms de surlignage sont globaux)
+  useEffect(() => {
+    const style = document.createElement('style')
+    style.textContent =
+      `::highlight(${highlightName}){background-color:rgba(250,204,21,0.45);}` +
+      `::highlight(${highlightName}-cur){background-color:rgba(249,115,22,0.75);}`
+    document.head.appendChild(style)
+    return () => {
+      style.remove()
+      const reg = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights
+      reg?.delete(highlightName)
+      reg?.delete(highlightName + '-cur')
+    }
+  }, [highlightName])
+
+  // Occurrences dans tout le document (après une courte pause de frappe)
+  // Recherche fermée ou vide : aucune occurrence (sans remettre l'état à zéro dans un effet)
+  const findActive = findOpen && !!pdfDoc && !!findQuery.trim()
+  const findHits = findActive ? rawFindHits : NO_FIND_HITS
+  useEffect(() => {
+    if (!findOpen || !pdfDoc || !findQuery.trim()) return
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      setFindBusy(true)
+      const texts: Array<string | undefined> = []
+      for (let p = 1; p <= pdfDoc.numPages; p++) {
+        let text = pageTextsRef.current.get(p)
+        if (text === undefined) {
+          try {
+            const page = await pdfDoc.getPage(p)
+            const content = await page.getTextContent()
+            text = pageTextFromItems(content.items as Array<{ str?: string; hasEOL?: boolean }>)
+          } catch (err) {
+            console.error('[PdfFind]', err)
+            text = ''
+          }
+          if (cancelled) return
+          pageTextsRef.current.set(p, text)
+        }
+        texts.push(text)
+      }
+      if (cancelled) return
+      const hits = buildPdfHits(texts, findQuery)
+      setFindHits(hits)
+      revealPendingRef.current = true
+      setFindIndex(firstHitFromPage(hits, currentPageRef.current))
+      setFindBusy(false)
+    }, 160)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [findOpen, findQuery, pdfDoc])
+
+  // Plages d'une couche de texte : les <br> de fin de ligne comptent pour une espace (comme le texte lu)
+  const rangesInLayer = (layer: HTMLElement): Range[] => {
+    const pieces: Array<{ node: Text | null; len: number }> = []
+    const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+    let text = ''
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeType === Node.TEXT_NODE) {
+        const t = (n as Text).data
+        pieces.push({ node: n as Text, len: t.length })
+        text += t
+      } else if ((n as Element).nodeName === 'BR') {
+        pieces.push({ node: null, len: 1 })
+        text += ' '
+      }
+    }
+    const lengths = pieces.map((p) => p.len)
+    const ranges: Range[] = []
+    for (const m of findTextMatches(text, findQuery)) {
+      const a = pieceAt(lengths, m.start)
+      const b = pieceAt(lengths, m.end, true)
+      if (!a || !b) continue
+      // Une limite sur un <br> se reporte sur le texte voisin
+      let ai = a.piece
+      let ao = a.offset
+      while (ai < pieces.length && !pieces[ai].node) {
+        ai++
+        ao = 0
+      }
+      let bi = b.piece
+      let bo = b.offset
+      while (bi >= 0 && !pieces[bi].node) {
+        bi--
+        bo = bi >= 0 ? pieces[bi].len : 0
+      }
+      if (ai >= pieces.length || bi < 0 || ai > bi) {
+        ranges.push(document.createRange()) // garde le rang des occurrences (plage vide, invisible)
+        continue
+      }
+      const r = document.createRange()
+      r.setStart(pieces[ai].node as Text, ao)
+      r.setEnd(pieces[bi].node as Text, bo)
+      ranges.push(r)
+    }
+    return ranges
+  }
+
+  const paintFind = useCallback((): void => {
+    const HighlightCtor = (window as unknown as { Highlight?: new (...r: Range[]) => unknown })
+      .Highlight
+    const reg = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights
+    if (!HighlightCtor || !reg) return
+    if (!findOpen || !findQuery.trim() || findHits.length === 0) {
+      reg.delete(highlightName)
+      reg.delete(highlightName + '-cur')
+      return
+    }
+    const current = findIndex >= 0 ? findHits[findIndex] : null
+    const all: Range[] = []
+    let currentRange: Range | null = null
+    textLayersRef.current.forEach((layer, page) => {
+      if (!layer.isConnected) return
+      const ranges = rangesInLayer(layer)
+      all.push(...ranges)
+      if (current && current.page === page) currentRange = ranges[current.index] || null
+    })
+    reg.set(highlightName, new HighlightCtor(...all))
+    reg.set(highlightName + '-cur', new HighlightCtor(...(currentRange ? [currentRange] : [])))
+
+    if (!revealPendingRef.current || !current) return
+    const container = containerRef.current
+    if (!container) return
+    const rect = (currentRange as Range | null)?.getBoundingClientRect()
+    if (rect && (rect.width > 0 || rect.height > 0)) {
+      // Occurrence centrée dans le lecteur
+      revealPendingRef.current = false
+      const box = container.getBoundingClientRect()
+      container.scrollTop += rect.top - box.top - container.clientHeight / 2 + rect.height / 2
+      const dx = rect.left - box.left
+      if (dx < 0 || dx > container.clientWidth - 40) {
+        container.scrollLeft += dx - container.clientWidth / 2
+      }
+    } else {
+      // Page pas encore dessinée : on y va, le repère suivra quand sa couche de texte sera prête
+      const pageEl = container.querySelector(`[data-page-number="${current.page}"]`)
+      pageEl?.scrollIntoView({ block: 'start' })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rangesInLayer ne dépend que de findQuery
+  }, [findOpen, findQuery, findHits, findIndex, highlightName])
+  const paintFindRef = useRef(paintFind)
+  useEffect(() => {
+    paintFindRef.current = paintFind
+    paintFind()
+  }, [paintFind])
+
+  const handleTextLayerReady = useCallback((page: number, layer: HTMLElement): void => {
+    textLayersRef.current.set(page, layer)
+    paintFindRef.current()
+  }, [])
+
+  const stepFind = (delta: number): void => {
+    if (findHits.length === 0) return
+    revealPendingRef.current = true
+    setFindIndex((i) => stepHit(i, findHits.length, delta))
+  }
+
+  const openFind = useCallback((): void => {
+    setFindOpen(true)
+    // Texte sélectionné dans le PDF : cherché directement
+    const sel = window.getSelection()?.toString().trim()
+    if (sel && sel.length <= 80 && !sel.includes('\n')) setFindQuery(sel)
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    })
+  }, [])
+
+  const closeFind = (): void => {
+    setFindOpen(false)
+    containerRef.current?.focus({ preventScroll: true })
+  }
+
+  // Ctrl+F : recherche de ce lecteur s'il est visé (dernier cliqué, sinon le principal) et affiché
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return
+      const root = viewerRootRef.current
+      if (!root || root.offsetParent === null) return
+      if (!isTargetViewer(viewerId, isSideBySide)) return
+      e.preventDefault()
+      // Avant les autres Ctrl+F de l'app (aperçu, Monaco)
+      e.stopPropagation()
+      openFind()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [viewerId, isSideBySide, openFind])
+
   // Fermer les popovers au clic en dehors
   const handlePointerDownContainer = (e: React.PointerEvent): void => {
     const target = e.target as HTMLElement
@@ -951,7 +1414,18 @@ export default function PdfViewer({
 
   return (
     <div
-      onPointerDown={handlePointerDownContainer}
+      ref={viewerRootRef}
+      data-pdf-viewer="true"
+      onPointerEnter={(): void => {
+        hoveredPdfViewerId = viewerId
+      }}
+      onPointerLeave={(): void => {
+        if (hoveredPdfViewerId === viewerId) hoveredPdfViewerId = ''
+      }}
+      onPointerDown={(e) => {
+        activePdfViewerId = viewerId
+        handlePointerDownContainer(e)
+      }}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -1009,6 +1483,15 @@ export default function PdfViewer({
               </button>
             </div>
           )}
+          <button
+            className="eh-icon"
+            aria-pressed={findOpen}
+            onClick={(): void => (findOpen ? closeFind() : openFind())}
+            title="Rechercher dans le PDF (Ctrl+F)"
+            aria-label="Rechercher dans le PDF"
+          >
+            <SearchIcon size={14} />
+          </button>
           <span className="pv-sep" aria-hidden="true" />
           <button
             className="eh-icon"
@@ -1119,6 +1602,71 @@ export default function PdfViewer({
             ℹ️ Document scanné : aucune couche de texte sélectionnable n&apos;a été trouvée dans ce
             PDF.
           </span>
+        </div>
+      )}
+
+      {/* ── RECHERCHE : barre posée sur le haut des pages ── */}
+      {findOpen && (
+        <div style={{ position: 'relative', height: 0, zIndex: 30 }}>
+          <div className="pv-find" role="search">
+            <SearchIcon size={13} />
+            <input
+              ref={findInputRef}
+              value={findQuery}
+              onChange={(e): void => setFindQuery(e.target.value)}
+              onKeyDown={(e): void => {
+                if (e.key === 'Enter' || e.key === 'F3') {
+                  e.preventDefault()
+                  stepFind(e.shiftKey ? -1 : 1)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  closeFind()
+                }
+              }}
+              placeholder="Rechercher dans le PDF"
+              aria-label="Rechercher dans le PDF"
+              spellCheck={false}
+            />
+            <span className="pv-find-count" aria-live="polite">
+              {!findQuery.trim()
+                ? ''
+                : findBusy
+                  ? '…'
+                  : findHits.length === 0
+                    ? 'Aucun'
+                    : `${findIndex + 1} / ${findHits.length}`}
+            </span>
+            <button
+              type="button"
+              className="eh-icon"
+              onClick={(): void => stepFind(-1)}
+              disabled={findHits.length === 0}
+              title="Précédent (Maj+Entrée)"
+              aria-label="Occurrence précédente"
+            >
+              <ArrowLeftIcon size={13} />
+            </button>
+            <button
+              type="button"
+              className="eh-icon"
+              onClick={(): void => stepFind(1)}
+              disabled={findHits.length === 0}
+              title="Suivant (Entrée)"
+              aria-label="Occurrence suivante"
+            >
+              <ArrowRightIcon size={13} />
+            </button>
+            <button
+              type="button"
+              className="eh-icon"
+              onClick={closeFind}
+              title="Fermer (Échap)"
+              aria-label="Fermer la recherche"
+            >
+              <XIcon size={13} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1235,6 +1783,7 @@ export default function PdfViewer({
                 darkMode={darkMode}
                 annotations={annotations}
                 onHighlightClick={handleHighlightClick}
+                onTextLayerReady={handleTextLayerReady}
                 onVisible={(page): void => {
                   setCurrentPage(page)
                   try {
@@ -1485,243 +2034,140 @@ export default function PdfViewer({
       {/* ── MODALE "ENVOYER VERS LA NOTE" ── */}
       {sendToNoteTarget && (
         <Modal
-          label="Envoyer vers la note"
+          labelledBy="nf-sq-title"
           onClose={() => setSendToNoteTarget(null)}
           closeOnBackdrop={false}
-          className="pdf-modal"
           overlayStyle={{ zIndex: 9999999 }}
-          panelStyle={{
-            width: '460px',
-            maxWidth: '90vw',
-            backgroundColor: 'var(--surface-raised)',
-            border: '1px solid var(--border-strong)',
-            borderRadius: '12px',
-            padding: '20px',
-            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.8)',
-            color: 'var(--text-primary)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '14px'
+          panelStyle={{ width: '480px', maxWidth: '92vw' }}
+          onKeyDown={(e) => {
+            // Entrée valide (sauf dans la liste déroulante, où elle choisit)
+            const inSelect = (e.target as HTMLElement).nodeName === 'SELECT'
+            if (e.key === 'Enter' && !e.shiftKey && !inSelect) {
+              e.preventDefault()
+              void submitSendToNote()
+            }
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h3
-              style={{
-                margin: 0,
-                fontSize: 'var(--fs-lg)',
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px'
-              }}
-            >
-              <PinIcon size={14} />
-              <span>Insérer l&apos;extrait dans une note (p. {sendToNoteTarget.pageNumber})</span>
-            </h3>
-            <button
-              onClick={(): void => setSendToNoteTarget(null)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
-                fontSize: 'var(--fs-lg)'
-              }}
-              aria-label="Fermer"
-            >
-              <XIcon size={14} />
-            </button>
-          </div>
-
-          {/* Extrait de texte sélectionné */}
-          <div
-            style={{
-              maxHeight: '110px',
-              overflowY: 'auto',
-              padding: '10px 12px',
-              backgroundColor: 'rgba(255, 255, 255, 0.04)',
-              borderLeft: '3px solid var(--accent-color)',
-              borderRadius: '4px',
-              fontSize: 'var(--fs-sm)',
-              fontStyle: 'italic',
-              color: 'var(--text-primary)',
-              lineHeight: 1.5
-            }}
-          >
-            &quot;{sendToNoteTarget.text}&quot;
-          </div>
-
-          {/* Choix de la note cible */}
-          <div>
-            <label
-              style={{
-                display: 'block',
-                fontSize: 'var(--fs-sm)',
-                fontWeight: 500,
-                color: 'var(--text-secondary)',
-                marginBottom: '6px'
-              }}
-            >
-              Note de destination :
-            </label>
-
-            {lastActiveNote && (
+          <style>{SEND_TO_NOTE_CSS}</style>
+          <div className="nf-sq">
+            <div className="nf-sq-head">
+              <div>
+                <h3 id="nf-sq-title">Envoyer l’extrait vers une note</h3>
+                <p>
+                  {currentFilePath.split('/').pop()} · page {sendToNoteTarget.pageNumber}
+                </p>
+              </div>
               <button
-                onClick={(): Promise<void> => handleExecuteSend(lastActiveNote)}
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '9px 12px',
-                  backgroundColor: 'color-mix(in srgb, var(--accent-color) 10%, transparent)',
-                  border: '1px solid color-mix(in srgb, var(--accent-color) 35%, transparent)',
-                  borderRadius: '6px',
-                  color: 'var(--accent-color)',
-                  fontSize: 'var(--fs-md)',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  marginBottom: '10px'
-                }}
+                type="button"
+                className="nf-sq-x"
+                onClick={(): void => setSendToNoteTarget(null)}
+                aria-label="Fermer"
               >
-                <span>
-                  <PinIcon size={13} style={{ verticalAlign: '-2px', marginRight: '6px' }} />
-                  Insérer dans la note active : {lastActiveNote.split('/').pop()}
-                </span>
-                <span style={{ fontSize: 'var(--fs-xs)', opacity: 0.8 }}>Entrée ↵</span>
+                <XIcon size={14} />
               </button>
-            )}
+            </div>
 
-            <select
-              value={selectedDestNote}
-              onChange={(e): void => setSelectedDestNote(e.target.value)}
-              style={{
-                width: '100%',
-                backgroundColor: 'var(--surface-sunken)',
-                color: 'var(--text-strong)',
-                border: '1px solid var(--border-strong)',
-                borderRadius: '6px',
-                padding: '7px 10px',
-                fontSize: 'var(--fs-sm)',
-                boxSizing: 'border-box'
-              }}
-            >
-              <option value="">-- Choisir une autre note existante --</option>
-              {allNotes
-                ?.filter((n) => !n.toLowerCase().endsWith('.pdf'))
-                .map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-            </select>
-          </div>
+            <blockquote className="nf-sq-quote">{sendToNoteTarget.text}</blockquote>
 
-          {/* Option créer nouvelle note */}
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-              <input
-                type="checkbox"
-                id="create-new-toggle"
-                checked={isCreatingNewNote}
-                onChange={(e): void => setIsCreatingNewNote(e.target.checked)}
-              />
-              <label
-                htmlFor="create-new-toggle"
-                style={{
-                  fontSize: 'var(--fs-sm)',
-                  color: 'var(--text-secondary)',
-                  cursor: 'pointer'
-                }}
-              >
-                Créer une nouvelle note pour cet extrait
+            <div className="nf-sq-field" role="radiogroup" aria-label="Note de destination">
+              <span className="nf-sq-label">Destination</span>
+              {lastActiveNote && (
+                <label className={'nf-sq-choice' + (destMode === 'open' ? ' on' : '')}>
+                  <input
+                    type="radio"
+                    name="nf-sq-dest"
+                    checked={destMode === 'open'}
+                    onChange={() => chooseDestMode('open')}
+                  />
+                  <span className="nf-sq-choice-main">
+                    <span>Note ouverte</span>
+                    <small>{lastActiveNote.split('/').pop()}</small>
+                  </span>
+                </label>
+              )}
+              <label className={'nf-sq-choice' + (destMode === 'other' ? ' on' : '')}>
+                <input
+                  type="radio"
+                  name="nf-sq-dest"
+                  checked={destMode === 'other'}
+                  onChange={() => chooseDestMode('other')}
+                />
+                <span className="nf-sq-choice-main">
+                  <span>Autre note</span>
+                  {destMode === 'other' && (
+                    <select
+                      className="nf-sq-input"
+                      value={selectedDestNote}
+                      onChange={(e): void => setSelectedDestNote(e.target.value)}
+                      aria-label="Note existante"
+                    >
+                      <option value="">Choisir une note…</option>
+                      {allNotes
+                        ?.filter((n) => !n.toLowerCase().endsWith('.pdf'))
+                        .map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                </span>
+              </label>
+              <label className={'nf-sq-choice' + (destMode === 'new' ? ' on' : '')}>
+                <input
+                  type="radio"
+                  name="nf-sq-dest"
+                  checked={destMode === 'new'}
+                  onChange={() => chooseDestMode('new')}
+                />
+                <span className="nf-sq-choice-main">
+                  <span>Nouvelle note</span>
+                  {destMode === 'new' && (
+                    <input
+                      type="text"
+                      className="nf-sq-input"
+                      placeholder="Nom (ex. seance-01.html ou resume.md)"
+                      value={newNoteName}
+                      onChange={(e): void => setNewNoteName(e.target.value)}
+                      aria-label="Nom de la nouvelle note"
+                    />
+                  )}
+                </span>
               </label>
             </div>
-            {isCreatingNewNote && (
+
+            <label className="nf-sq-field">
+              <span className="nf-sq-label">Remarque (facultatif)</span>
               <input
                 type="text"
-                placeholder="Nom de la note (ex: algo-seance-01.html ou note.md)"
-                value={newNoteName}
-                onChange={(e): void => setNewNoteName(e.target.value)}
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  backgroundColor: 'var(--surface-sunken)',
-                  color: 'var(--text-strong)',
-                  border: '1px solid var(--border-strong)',
-                  borderRadius: '6px',
-                  padding: '7px 10px',
-                  fontSize: 'var(--fs-sm)',
-                  marginTop: '4px'
-                }}
+                className="nf-sq-input"
+                placeholder="Ex. formule à retenir, sujet d’examen…"
+                value={quoteComment}
+                onChange={(e): void => setQuoteComment(e.target.value)}
               />
-            )}
-          </div>
-
-          {/* Commentaire optionnel */}
-          <div>
-            <label
-              style={{
-                display: 'block',
-                fontSize: 'var(--fs-sm)',
-                fontWeight: 500,
-                color: 'var(--text-secondary)',
-                marginBottom: '4px'
-              }}
-            >
-              Remarque ou note personnelle (facultatif) :
             </label>
-            <input
-              type="text"
-              placeholder="Ex: Formule à retenir, sujet d'examen..."
-              value={quoteComment}
-              onChange={(e): void => setQuoteComment(e.target.value)}
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                backgroundColor: 'var(--surface-sunken)',
-                color: 'var(--text-strong)',
-                border: '1px solid var(--border-strong)',
-                borderRadius: '6px',
-                padding: '7px 10px',
-                fontSize: 'var(--fs-sm)'
-              }}
-            />
-          </div>
 
-          {/* Boutons d'action */}
-          <div
-            style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}
-          >
-            <button
-              onClick={(): void => setSendToNoteTarget(null)}
-              style={{
-                padding: '7px 14px',
-                backgroundColor: 'transparent',
-                border: '1px solid var(--border-strong)',
-                borderRadius: '6px',
-                color: 'var(--text-secondary)',
-                fontSize: 'var(--fs-sm)',
-                cursor: 'pointer'
-              }}
-            >
-              Annuler
-            </button>
-            <button
-              onClick={(): Promise<void> => handleExecuteSend()}
-              style={{
-                padding: '7px 16px',
-                backgroundColor: 'var(--accent-color)',
-                border: 'none',
-                borderRadius: '6px',
-                color: 'var(--surface-sunken)',
-                fontSize: 'var(--fs-sm)',
-                fontWeight: 600,
-                cursor: 'pointer'
-              }}
-            >
-              Insérer dans la note
-            </button>
+            <div className="nf-sq-foot">
+              <span className="nf-sq-hint">
+                <kbd>Entrée</kbd> pour insérer
+              </span>
+              <div className="nf-sq-actions">
+                <button
+                  type="button"
+                  className="nf-sq-ghost"
+                  onClick={(): void => setSendToNoteTarget(null)}
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  className="nf-sq-primary"
+                  onClick={(): void => void submitSendToNote()}
+                >
+                  Insérer
+                </button>
+              </div>
+            </div>
           </div>
         </Modal>
       )}

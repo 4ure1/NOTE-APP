@@ -28,6 +28,7 @@ export interface MathEditor {
   openItem(item: MathCatalogItem, selectedText?: string): void
   openFromContainer(container: Element): void
   wrapSelection(kind: 'sup' | 'sub' | 'bar' | 'frac', selectedText: string): void
+  insertSymbol(tex: string, label?: string): void
   copySelection(e: ClipboardEvent, isCut: boolean): boolean
   pasteContent(html: string, plain: string): boolean
   commit(): void
@@ -74,11 +75,17 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
   function applyHistoryEntry(entry: MathUndoEntry): void {
     if (!activeEd) return
     const raw = activeEd.querySelector('.nf-m-raw') as HTMLElement | null
+    const parsedEntry = raw ? null : options.ast.parse(entry.tex)
     if (raw) {
       raw.textContent = entry.tex
+    } else if (!parsedEntry) {
+      // Version illisible en cases (accolade non fermée…) : la montrer en TeX brut plutôt que vider la
+      // formule (sinon, à la validation, la formule disparaissait de la note)
+      while (activeEd.firstChild) activeEd.removeChild(activeEd.firstChild)
+      activeEd.appendChild(makeRawSlot(entry.tex))
     } else {
       while (activeEd.firstChild) activeEd.removeChild(activeEd.firstChild)
-      const nodes = options.ast.parse(entry.tex) || []
+      const nodes = parsedEntry
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i]
         if (n.kind === 'text') activeEd.appendChild(makeSlot([n], 'x'))
@@ -122,7 +129,9 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
       '.nf-m-slot{display:inline-block;text-align:center;min-width:18px;min-height:20px;',
       'padding:1px 4px;border-radius:4px;outline:1px dashed rgba(255,255,255,.26);',
       'background:rgba(255,255,255,.04);color:#f4f4f5;cursor:text;user-select:text;white-space:pre;vertical-align:middle;line-height:1.25;}',
-      '.nf-m-slot>.nf-m-node{vertical-align:middle;}',
+      // Un peu de place de part et d'autre d'un nœud : de quoi cliquer pour écrire juste à côté
+      '.nf-m-slot>.nf-m-node{vertical-align:middle;margin:0 2px;}',
+      '.nf-m-slot>.nf-m-node:last-child{margin-right:6px;}',
       '.nf-m-slot:focus,.nf-m-slot.nf-m-active{outline:1.5px solid #38bdf8;background:rgba(56,189,248,.14);}',
       '.nf-m-slot:empty::before{content:attr(data-ph);opacity:.42;font-size:.82em;font-style:italic;}',
       '.nf-m-frac>.nf-m-slot{min-width:24px;padding:2px 7px;gap:2px;}',
@@ -153,8 +162,8 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
       '.nf-m-sqrt-body{border-top:1.5px solid currentColor;padding-top:2px;display:inline-flex;align-items:center;}',
       '.nf-m-delim{display:inline-flex;align-items:stretch;gap:2px;vertical-align:middle;}',
       '.nf-m-delim>.nf-m-slot,.nf-m-delim>.nf-m-mat,.nf-m-delim>.nf-m-stack{align-self:center;}',
-      '.nf-m-delim-ch{display:inline-flex;align-items:stretch;justify-content:center;flex:none;width:.55em;min-height:1.25em;opacity:.92;user-select:none;pointer-events:none;}',
-      '.nf-m-delim-ch>svg{width:100%;height:100%;display:block;overflow:visible;}',
+      '.nf-m-delim-ch{position:relative;display:inline-block;align-self:stretch;flex:none;width:.5em;min-height:1.25em;opacity:.92;user-select:none;pointer-events:none;}',
+      '.nf-m-delim-ch>svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible;}',
       '.nf-m-mat{display:inline-grid;gap:3px;padding:2px 4px;}',
       '.nf-m-sym{display:inline-block;padding:0 2px;color:#7dd3fc;font-style:normal;}',
       '.nf-m-raw{min-width:120px;font-family:Consolas,monospace;font-size:.9em;}',
@@ -201,6 +210,16 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
     return slot
   }
 
+  /** Case de TeX brut (formule que l'éditeur en cases ne sait pas relire). */
+  function makeRawSlot(tex: string): HTMLElement {
+    const rawSlot = doc.createElement('span')
+    rawSlot.className = 'nf-m-slot nf-m-raw'
+    rawSlot.setAttribute('contenteditable', 'true')
+    rawSlot.setAttribute('data-ph', 'LaTeX')
+    rawSlot.textContent = tex
+    return rawSlot
+  }
+
   function renderSlotInto(slot: HTMLElement, nodes: MathSlot): void {
     slot.innerHTML = ''
     for (let i = 0; i < nodes.length; i++) {
@@ -243,7 +262,17 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
     return el
   }
 
+  /**
+   * Élément d'un nœud. Le nœud lui-même n'est pas modifiable, seules ses cases le sont : sinon le curseur
+   * tombait entre deux cases (entre x et son exposant) et le texte tapé là, hors de toute case, était perdu.
+   */
   function buildNodeEl(n: MathNode): HTMLElement {
+    const el = buildNodeElInner(n)
+    if (el.classList.contains('nf-m-node')) el.setAttribute('contenteditable', 'false')
+    return el
+  }
+
+  function buildNodeElInner(n: MathNode): HTMLElement {
     if (n.kind === 'symbol') {
       const s = doc.createElement('span')
       s.className = 'nf-m-node nf-m-sym'
@@ -829,6 +858,8 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
     activeEd = null
     activeSlot = null
     reportBusy()
+    // Éditeur retiré de la page (contenu remplacé depuis le code) : rien à enregistrer
+    if (!ed.isConnected) return
     if (!tex) {
       const parent = ed.parentNode
       ed.remove()
@@ -926,6 +957,17 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
           : liveRange
       savedRange = null
       savedSelectedText = ''
+      // Formule ouverte en TeX brut : on y écrit le TeX de l'élément (des cases visuelles au milieu du
+      // texte faussaient le TeX enregistré)
+      if (slot.classList.contains('nf-m-raw')) {
+        if (rangeInSlot && sel) {
+          slot.focus()
+          sel.removeAllRanges()
+          sel.addRange(rangeInSlot)
+        }
+        pasteContent('', item.tex + ' ')
+        return
+      }
       const hasSelInSlot =
         !!rangeInSlot &&
         !rangeInSlot.collapsed &&
@@ -1094,6 +1136,21 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
         else if (lastEl) placeCaretAdjacentToNode(slot, lastEl, 'after')
         return
       }
+      // TeX que les cases ne savent pas relire : inséré tel quel comme un seul symbole. Jamais de
+      // retombée dans l'insertion hors éditeur (elle posait une formule dans la case ouverte)
+      if (item.tex.trim()) {
+        const el = buildNodeEl({
+          kind: 'symbol',
+          tex: item.tex.trim(),
+          label: item.preview || item.tex
+        })
+        insertElInSlot(el)
+        caretHint = null
+        syncTexAttr()
+        captureHistory()
+        placeCaretAdjacentToNode(slot, el, 'after')
+      }
+      return
     }
 
     // Symbole simple (ex. π, ρ, σ, ℱ) hors éditeur -> inséré et rendu aussitôt
@@ -1217,11 +1274,7 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
     ed.className = 'nf-m-ed' + (isDisp ? ' nf-m-disp' : '')
     ed.setAttribute(HELPER, 'true')
     ed.setAttribute('contenteditable', 'false')
-    const rawSlot = doc.createElement('span')
-    rawSlot.className = 'nf-m-slot nf-m-raw'
-    rawSlot.setAttribute('contenteditable', 'true')
-    rawSlot.setAttribute('data-ph', 'LaTeX')
-    rawSlot.textContent = inner
+    const rawSlot = makeRawSlot(inner)
     ed.appendChild(rawSlot)
     container.replaceWith(ed)
     activeEd = ed
@@ -1236,6 +1289,14 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
     if (paletteEl) paletteEl.remove()
     paletteEl = null
     reportBusy()
+  }
+
+  /** Palette fermée sans choix (Échap, clic ailleurs) : oublier la position mémorisée à son ouverture,
+   * sinon un symbole inséré plus tard (bouton ×) partait à cet ancien endroit. */
+  function dismissPalette(): void {
+    closePalette()
+    savedRange = null
+    savedSelectedText = ''
   }
 
   function renderPaletteList(): void {
@@ -1412,7 +1473,7 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
         if (e.key === 'Escape') {
           e.preventDefault()
           e.stopImmediatePropagation()
-          closePalette()
+          dismissPalette()
           return
         }
         if (e.key === 'ArrowDown') {
@@ -1757,12 +1818,50 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
           }
           return
         }
-        closePalette()
+        dismissPalette()
       }
 
       if (activeEd) {
         if (target && (activeEd.contains(target) || target.closest('.nf-fmt'))) {
           const slot = target.closest('.nf-m-slot') as HTMLElement | null
+          const delimTarget = target.closest('.nf-m-node[data-kind="delim"]') as HTMLElement | null
+          if (delimTarget && (!slot || !delimTarget.contains(slot))) {
+            const innerBody = directSlot(delimTarget, '.nf-m-body')
+            if (innerBody) {
+              e.preventDefault()
+              const rect = delimTarget.getBoundingClientRect()
+              focusSlot(innerBody, e.clientX < rect.left + rect.width / 2 ? 'start' : 'end')
+              return
+            }
+          }
+          // Clic sur un nœud hors de ses cases (barre de fraction, √, espace entre x et son exposant) :
+          // curseur juste avant ou juste après lui, du côté du clic
+          const nodeHit = target.closest('.nf-m-node') as HTMLElement | null
+          if (
+            nodeHit &&
+            activeEd.contains(nodeHit) &&
+            !nodeHit.classList.contains('nf-m-sym') &&
+            (!slot || !nodeHit.contains(slot))
+          ) {
+            e.preventDefault()
+            const rect = nodeHit.getBoundingClientRect()
+            const side: 'before' | 'after' =
+              e.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+            const parentSlot = nodeHit.parentElement
+              ? (nodeHit.parentElement.closest('.nf-m-slot') as HTMLElement | null)
+              : null
+            if (parentSlot && activeEd.contains(parentSlot)) {
+              placeCaretAdjacentToNode(parentSlot, nodeHit, side)
+            } else {
+              // Nœud à la racine de la formule : case d'avant ou d'après (toujours présentes)
+              const sib =
+                side === 'after' ? nodeHit.nextElementSibling : nodeHit.previousElementSibling
+              if (sib && sib.classList.contains('nf-m-slot')) {
+                focusSlot(sib as HTMLElement, side === 'after' ? 'start' : 'end')
+              }
+            }
+            return
+          }
           if (slot) {
             slotsInEditor().forEach((s) => s.classList.remove('nf-m-active'))
             slot.classList.add('nf-m-active')
@@ -1832,6 +1931,68 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
     },
     true
   )
+
+  function insertSymbol(tex: string, label?: string): void {
+    if (!options.isEnabled()) return
+    const cleanTex = (tex || '').trim()
+    if (!cleanTex) return
+    if (activeEd && activeSlot && activeEd.contains(activeSlot)) {
+      if (activeSlot.classList.contains('nf-m-raw')) {
+        pasteContent('', cleanTex + ' ')
+        return
+      }
+      const el = buildNodeEl({ kind: 'symbol', tex: cleanTex, label: label || cleanTex })
+      const sel = doc.getSelection()
+      const range =
+        sel && sel.rangeCount && activeSlot.contains(sel.getRangeAt(0).startContainer)
+          ? sel.getRangeAt(0)
+          : null
+      if (range) {
+        if (!range.collapsed) range.deleteContents()
+        range.insertNode(el)
+      } else {
+        activeSlot.appendChild(el)
+      }
+      if (!el.previousSibling || el.previousSibling.nodeType !== 3) {
+        activeSlot.insertBefore(doc.createTextNode('\u200B'), el)
+      }
+      if (!el.nextSibling || el.nextSibling.nodeType !== 3) {
+        activeSlot.insertBefore(doc.createTextNode('\u200B'), el.nextSibling)
+      }
+      placeCaretAdjacentToNode(activeSlot, el, 'after')
+      caretHint = null
+      syncTexAttr()
+      captureHistory()
+      options.onChange()
+      return
+    }
+
+    ensureStyle()
+    options.beforeChange()
+    const box = doc.createElement('mjx-container')
+    box.setAttribute('contenteditable', 'false')
+    box.setAttribute('jax', 'SVG')
+    box.setAttribute('data-nf-tex', '$' + cleanTex + '$')
+    box.textContent = label || '$' + cleanTex + '$'
+    const sel = doc.getSelection()
+    const range =
+      savedRange ||
+      (sel && sel.rangeCount && doc.body && doc.body.contains(sel.getRangeAt(0).startContainer)
+        ? sel.getRangeAt(0)
+        : null)
+    if (range && doc.body && doc.body.contains(range.startContainer)) {
+      if (!range.collapsed) range.deleteContents()
+      range.insertNode(box)
+    } else if (doc.body) {
+      const p = doc.createElement('p')
+      p.appendChild(box)
+      doc.body.appendChild(p)
+    }
+    savedRange = null
+    placeCaretAfter(box)
+    options.renderMath(cleanTex, false, box)
+    options.onChange()
+  }
 
   function copySelection(e: ClipboardEvent, isCut: boolean): boolean {
     if (!activeEd) return false
@@ -2040,6 +2201,7 @@ export function createMathEditor(doc: Document, options: MathEditorOptions): Mat
     openItem,
     openFromContainer,
     wrapSelection,
+    insertSymbol,
     copySelection,
     pasteContent,
     commit

@@ -97,6 +97,19 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
   const view = doc.defaultView
   const NL = String.fromCharCode(10)
 
+  // Distance (px) jusqu'aux boutons + / − où le tableau reste considéré comme survolé
+  const EDGE_REACH = 44
+
+  /** Point dans le tableau élargi vers la droite et le bas (là où sont ses boutons + / −). */
+  function nearTableEdge(
+    x: number,
+    y: number,
+    r: { left: number; top: number; right: number; bottom: number },
+    reach: number
+  ): boolean {
+    return x >= r.left && x <= r.right + reach && y >= r.top && y <= r.bottom + reach
+  }
+
   const before = (): void => {
     if (options.beforeChange) options.beforeChange()
   }
@@ -555,14 +568,20 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
       b.title = title
       b.disabled = disabled
       b.setAttribute(HELPER, 'true')
+      // Action à l'appui (comme le menu) : un clic pouvait se perdre si les repères étaient redessinés
+      // entre l'appui et le relâchement ; annulable et enregistrée comme toute modification du tableau
       b.addEventListener('pointerdown', (ev) => {
         ev.preventDefault()
         ev.stopPropagation()
+        if (b.disabled || ev.button !== 0) return
+        before()
+        onClick()
+        drawSelection()
+        options.onChange()
       })
       b.addEventListener('click', (ev) => {
         ev.preventDefault()
         ev.stopPropagation()
-        onClick()
       })
       return b
     }
@@ -1010,6 +1029,8 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     if (!options.isEnabled()) return
     const target = e.target as Element | null
     if (menu && target && menu.contains(target)) return
+    // Boutons + / − du tableau : ils agissent eux-mêmes (les redessiner ici leur ferait perdre l'appui)
+    if (target && target.closest && target.closest('.nf-tt-edge')) return
     closeMenu()
     if (e.button !== 0) return
     const cell = cellOf(target)
@@ -1084,7 +1105,12 @@ export function installTableTools(doc: Document, options: TableToolsOptions): Ta
     if (!overHelper && !(e.buttons & 1)) {
       const hoverCell = cellOf(target)
       const hoverTbl = hoverCell ? hoverCell.closest('table') : target && target.closest ? target.closest('table') : null
-      const nextTbl = hoverTbl && doc.body && doc.body.contains(hoverTbl) ? hoverTbl : null
+      let nextTbl: Element | null = hoverTbl && doc.body && doc.body.contains(hoverTbl) ? hoverTbl : null
+      // Entre le tableau et ses boutons + / − (à droite et en dessous) : le tableau reste survolé
+      if (!nextTbl && hoveredTable && hoveredTable.isConnected) {
+        const r = hoveredTable.getBoundingClientRect()
+        if (nearTableEdge(e.clientX, e.clientY, r, EDGE_REACH)) nextTbl = hoveredTable
+      }
       if (nextTbl !== hoveredTable) {
         hoveredTable = nextTbl
         drawSelection()

@@ -3,6 +3,9 @@ import {
   computeLinearRegression,
   computeSummaryStats,
   evalMathExpr,
+  extractTablesFromHtml,
+  inferChartSpecFromRawData,
+  inferChartSpecFromTableHtml,
   normalCdf,
   parseMultiSeriesInput,
   parseRawChartInput,
@@ -202,5 +205,62 @@ describe('statsChart', () => {
       bins: 5
     })
     expect(histOut.statsHtml).toContain('(5 classes)')
+  })
+
+  it('devine automatiquement le type de graphe, les axes X/Y et transpose les tableaux horizontaux', () => {
+    const verticalHtml =
+      '<table><tr><th><mjx-container data-nf-tex="$x_i$"><svg></svg></mjx-container></th><th>n_i</th></tr>' +
+      '<tr><td>10</td><td>4</td></tr><tr><td>12</td><td>7</td></tr><tr><td>15</td><td>3</td></tr></table>'
+    const vSpec = inferChartSpecFromTableHtml(verticalHtml)
+    expect(vSpec.type).toBe('scatter')
+    expect(vSpec.xLabel).toBe('x_i')
+    expect(vSpec.yLabel).toBe('n_i')
+    expect(vSpec.rawData).toBe('10; 4\n12; 7\n15; 3')
+
+    const horizHtml =
+      '<table><tr><th>X</th><td>1</td><td>2</td><td>3</td></tr>' +
+      '<tr><th>Y</th><td>2</td><td>5</td><td>8</td></tr></table>'
+    const extracted = extractTablesFromHtml(horizHtml)
+    expect(extracted.length).toBe(1)
+    expect(extracted[0].suggested.type).toBe('scatter')
+    expect(extracted[0].suggested.xLabel).toBe('X')
+    expect(extracted[0].suggested.yLabel).toBe('Y')
+    expect(extracted[0].rawData).toBe('1; 2\n2; 5\n3; 8')
+
+    const multiTable =
+      '<table><tr><th>Mois</th><th>Ventes</th><th>Couts</th></tr><tr><td>Jan</td><td>10</td><td>6</td></tr><tr><td>Fev</td><td>18</td><td>9</td></tr></table>'
+    const mSpec = inferChartSpecFromTableHtml(multiTable)
+    expect(mSpec.type).toBe('bar')
+    expect(mSpec.xLabel).toBe('Mois')
+
+    const rawGuess = inferChartSpecFromRawData('1 2\n2 5\n3 9')
+    expect(rawGuess.type).toBe('scatter')
+  })
+
+  it('marque le point moyen G, les coordonnées au survol, les lignes moyennes et les extrema sur nuage', () => {
+    const out = renderChartSvg({
+      type: 'scatter',
+      title: 'Nuage',
+      rawData: '2; 4\n4; 8\n6; 12',
+      showMeanPoint: true,
+      showMeanLines: true,
+      showExtrema: true
+    })
+    // Point moyen G(4 ; 8)
+    expect(out.svg).toContain('data-nf-tip="G(4 ; 8)"')
+    expect(out.statsHtml).toContain('G(4 ; 8)')
+    expect(out.svg).toContain('data-nf-tip="(2 ; 4)"')
+    expect(out.svg).toContain('Min (2 ; 4)')
+    expect(out.svg).toContain('Max (6 ; 12)')
+    expect(out.svg).toContain('class="nf-chart-legend"')
+    expect(out.svg).toContain('svg:hover .nf-chart-legend')
+
+    const noG = renderChartSvg({
+      type: 'scatter',
+      title: 'Sans G',
+      rawData: '2; 4\n4; 8',
+      showMeanPoint: false
+    })
+    expect(noG.svg).not.toContain('data-nf-tip="G(')
   })
 })

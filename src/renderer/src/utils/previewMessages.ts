@@ -24,7 +24,9 @@ export const GESTURE_TYPES: ReadonlySet<PreviewMessageType> = new Set<PreviewMes
   'OPEN_PDF_PAGE',
   'NF_SHORTCUT',
   'HTML_TOGGLE_FULLSCREEN',
-  'NF_SAVE_SHAPE'
+  'NF_SAVE_SHAPE',
+  // Envoie le texte de la note au fournisseur de suggestions : seulement juste après une vraie frappe
+  'NF_INLINE_REQUEST'
 ])
 
 export interface ReceivedPreviewMessage {
@@ -33,23 +35,43 @@ export interface ReceivedPreviewMessage {
   frame: HTMLIFrameElement | null
 }
 
-// Jetons des derniers rendus : l'aperçu principal et le plein écran se rendent souvent
-const MAX_TOKENS = 64
-const tokens: string[] = []
+// Jetons des derniers rendus, rangés par aperçu (« slot » : aperçu d'un CodeWorkspace, plein écran…).
+// Une liste par aperçu : les rendus fréquents de l'un (frappe dans le code, aperçu caché sous le plein
+// écran) ne font plus expirer le jeton d'un autre resté figé. Avant, une liste commune de 64 : après
+// 64 rendus de l'aperçu caché, le plein écran perdait son jeton et toute sa saisie était refusée.
+const MAX_TOKENS_PER_SLOT = 16
+const MAX_SLOTS = 16
+export const DEFAULT_PREVIEW_SLOT = 'main'
+// Liste gardée sur la fenêtre de l'app : un rechargement à chaud de ce module (développement) la
+// vidait, et tous les messages des aperçus déjà ouverts, saisies comprises, étaient refusés
+// « sans jeton ». Les aperçus (origine opaque) n'ont pas accès à cette fenêtre.
+const tokenHost = globalThis as unknown as { __nfPreviewTokenSlots?: Map<string, string[]> }
+const slots: Map<string, string[]> =
+  tokenHost.__nfPreviewTokenSlots ?? (tokenHost.__nfPreviewTokenSlots = new Map())
 
-/** Jeton d'un nouveau rendu d'aperçu. */
-export function issuePreviewToken(): string {
+/** Jeton d'un nouveau rendu d'aperçu, gardé avec ceux du même aperçu (`slot`). */
+export function issuePreviewToken(slot: string = DEFAULT_PREVIEW_SLOT): string {
   const token =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : Math.random().toString(36).slice(2) + Date.now().toString(36)
-  tokens.push(token)
-  if (tokens.length > MAX_TOKENS) tokens.shift()
+  const list = slots.get(slot) ?? []
+  list.push(token)
+  if (list.length > MAX_TOKENS_PER_SLOT) list.shift()
+  // L'aperçu rendu en dernier passe en fin d'ordre : on oublie d'abord celui rendu il y a le plus longtemps
+  slots.delete(slot)
+  slots.set(slot, list)
+  if (slots.size > MAX_SLOTS) {
+    const oldest = slots.keys().next().value
+    if (oldest !== undefined) slots.delete(oldest)
+  }
   return token
 }
 
 export function isPreviewToken(value: unknown): boolean {
-  return typeof value === 'string' && value !== '' && tokens.includes(value)
+  if (typeof value !== 'string' || value === '') return false
+  for (const list of slots.values()) if (list.includes(value)) return true
+  return false
 }
 
 /** Iframe d'aperçu de la fenêtre d'où vient un message, ou null. */

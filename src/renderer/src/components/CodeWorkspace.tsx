@@ -1,11 +1,15 @@
 /*! NOTE-APP — © 2026 4URE1 — https://github.com/4ure1 — Licence MIT. */
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useId } from 'react'
 import Editor, { loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
 import themeCss from '@renderer/assets/theme.css?raw'
 import defaultSnippetsJson from '@renderer/assets/snippets.default.json'
 import { Snippet } from '../types/snippets'
-import { registerEnhancedCompletions, registerInlineCopilot } from '../utils/monacoCompletions'
+import {
+  registerEnhancedCompletions,
+  registerInlineCopilot,
+  registerVscodeExtensionContributions
+} from '../utils/monacoCompletions'
 import { highlightAllCodeBlocksInHtml } from '../utils/codeHighlighter'
 import { normalizeHtml } from '../utils/normalizeHtml'
 import { OutlineHeading } from '../utils/outlineExtractor'
@@ -18,6 +22,7 @@ import {
   previewThemeMessage
 } from '../utils/appTheme'
 import { previewRefreshDelay } from '../utils/previewDelay'
+import { decidePreviewSync } from '../utils/previewSync'
 // MathJax local, en SVG : ce paquet n'a pas besoin de fichiers de polices à part (hors ligne)
 import mathJaxSource from 'mathjax/es5/tex-svg-full.js?raw'
 import { renderSingleTexToSvg } from '../utils/exportMath'
@@ -26,7 +31,7 @@ import { MATH_CATALOG, searchMathItems, type MathCatalogItem } from '../utils/ma
 import { createMathEditor } from '../utils/mathEditor'
 import { MathPalette } from './MathPalette'
 import { ChartBuilderModal } from './ChartBuilderModal'
-import type { ChartSpec } from '../utils/statsChart'
+import { inferChartSpecFromTableHtml, renderChartFigureHtml, type ChartSpec } from '../utils/statsChart'
 import { isCodePointerActive, isUserScrollIntent } from '../utils/scrollIntent'
 import { buildSnippetFragment } from '../utils/snippetFields'
 import { generateDynamicSnippets } from '../utils/dynamicSnippets'
@@ -40,6 +45,9 @@ import { installInkTool } from '../utils/inkTool'
 import { createIconPicker } from '../utils/iconPicker'
 import { installBlockDrag } from '../utils/blockDrag'
 import { createUndoHistory } from '../utils/undoHistory'
+import { createPreviewSuggest } from '../utils/previewSuggest'
+import { createPreviewFind } from '../utils/previewFind'
+import { answerPreviewInlineRequest } from '../utils/previewInlineAnswer'
 import { installTableTools } from '../utils/tableTools'
 import { installFormatToolbar } from '../utils/formatToolbar'
 import { createNoteStyle } from '../utils/noteStyle'
@@ -60,6 +68,7 @@ import { previewMatchesNote } from '../utils/noteSaveGuard'
 import { notifyApiError } from '../utils/apiError'
 import {
   frameShowsFile,
+  DEFAULT_PREVIEW_SLOT,
   issuePreviewToken,
   PREVIEW_FRAME_ATTR,
   receivePreviewMessage
@@ -84,6 +93,8 @@ interface CodeWorkspaceProps {
   currentFilePath: string
   editorMode: 'preview' | 'live' | 'edit' // edit = Code only, live = Split, preview = Live preview only
   onChangeEditorMode?: (mode: 'preview' | 'live' | 'edit') => void
+  /** Mode lecture : aperçu non modifiable, sans barre d'insertion. */
+  readerMode?: boolean
   onOpenInBrowser?: () => void
   // Note dont `value` est issu (lecture terminée) ; null pendant le chargement d'une autre note
   contentFilePath?: string | null
@@ -183,7 +194,9 @@ export const prepareHtmlPreview = (
   snippets?: Snippet[],
   isEditable: boolean = true,
   // Chemin de la note (relatif au dossier de notes) : sert à ${NOTES_THEME} dans les snippets
-  notePath: string = ''
+  notePath: string = '',
+  // Aperçu qui affichera ce rendu : ses jetons sont gardés à part (issuePreviewToken)
+  tokenSlot: string = DEFAULT_PREVIEW_SLOT
 ) => {
   const effectiveCode = rawCode.trim() === '' ? '<div class="container"><p><br></p></div>' : rawCode
   const taggedCode = injectSourceLines(effectiveCode)
@@ -202,7 +215,13 @@ export const prepareHtmlPreview = (
             // Chaque formule dessinée garde son texte d'origine (délimiteurs compris) : cleanPreviewDocument
             // le remet à sa place à l'enregistrement, jamais le dessin
             pageReady: function() {
-              return MathJax.startup.defaultPageReady().then(function() {
+              return MathJax.startup.defaultPageReady().then(function() { window.__nfTagMath(); });
+            }
+          }
+        };
+        // Repère sur chaque dessin son texte d'origine ; aussi après une mise à jour sur place (NF_SYNC_BODY)
+        window.__nfTagMath = function() {
+              {
                 Array.from(MathJax.startup.document.math).forEach(function(item) {
                   var box = item.typesetRoot;
                   if (!box || !box.setAttribute || !item.start || !item.end) return;
@@ -224,9 +243,7 @@ export const prepareHtmlPreview = (
                   ms.textContent = 'mjx-container[data-nf-tex]{display:inline-block;vertical-align:middle;user-select:text;-webkit-user-select:text;cursor:pointer;}mjx-container[data-nf-tex]>svg{pointer-events:none;vertical-align:middle;}mjx-container[data-nf-tex].nf-mjx-sel{background:rgba(56,189,248,0.28)!important;outline:1.5px solid rgba(56,189,248,0.8);border-radius:3px;}';
                   document.head.appendChild(ms);
                 }
-              });
-            }
-          }
+              }
         };
       </script>
       <script data-injected-preview-helpers="true">${MATHJAX_INLINE}</script>
@@ -563,6 +580,10 @@ export const prepareHtmlPreview = (
         var installBlockDrag = ${installBlockDrag.toString()};
         // Annuler / rétablir dans l'aperçu : src/shared/undoHistory.ts (fonction autonome)
         var createUndoHistory = ${createUndoHistory.toString()};
+        // Suggestion en ligne (texte fantôme, Tab) : src/shared/previewSuggest.ts (fonction autonome)
+        var createPreviewSuggest = ${createPreviewSuggest.toString()};
+        // Recherche dans l'aperçu (Ctrl+F, surlignage affiché seulement) : src/shared/previewFind.ts
+        var createPreviewFind = ${createPreviewFind.toString()};
         // Tableaux (sélection de cases, clic droit : fond, lignes, colonnes) et couleur des cartes :
         // src/shared/tableTools.ts (fonction autonome)
         var installTableTools = ${installTableTools.toString()};
@@ -674,17 +695,45 @@ export const prepareHtmlPreview = (
           if (isUndo ? undoHistory.undo() : undoHistory.redo()) { inkTool.refresh(); emitDocChange(); }
         }, true);
         window.addEventListener('pointerdown', function() { undoHistory.breakGroup(); }, true);
+        // Recherche (Ctrl+F) : installée tôt, comme la suggestion ; Échap ne quitte pas le plein écran
+        var previewFind = createPreviewFind(document, {
+          onState: function(open) { setPreviewBusy('find', open); }
+        });
+        var findRefreshTimer = null;
+        document.addEventListener('input', function(e) {
+          // Saisie dans la note seulement (pas dans le champ de recherche lui-même)
+          var t = e.target;
+          if (!previewFind.isOpen() || (t && t.closest && t.closest('[data-injected-preview-helpers]'))) return;
+          clearTimeout(findRefreshTimer);
+          findRefreshTimer = setTimeout(function() { previewFind.refresh(); }, 250);
+        }, true);
+        // Suggestion en ligne : installée tôt pour que Tab et Échap l'atteignent avant les autres outils
+        var previewSuggest = createPreviewSuggest(document, {
+          send: function(id, prefix, suffix) {
+            __nfSend({ type: 'NF_INLINE_REQUEST', id: id, prefix: prefix, suffix: suffix });
+          },
+          isEnabled: function() { return isLiveEditEnabled; },
+          isBusy: function() {
+            // Le menu « / » est créé une fois puis seulement caché : occupé s'il est affiché
+            var menuShown = !!snippetMenuEl && snippetMenuEl.style.display !== 'none';
+            return menuShown || !!snippetSession || mathEditor.isEditing() || mathEditor.isPaletteOpen();
+          },
+          beforeChange: function() { recordUndo('edit'); },
+          onChange: emitDocChange,
+          // Formules d'une suggestion acceptée : dessinées comme celles d'un collage
+          renderMath: function() { refreshPastedMath(); }
+        });
         // Position du curseur quand Flèche droite a armé la sortie d'une coloration
         var exitArmedAt = null;
         function undoNow() {
           if (undoHistory.undo()) { inkTool.refresh(); emitDocChange(); }
         }
         // Échap est d'abord pour le dessin, les icônes et l'éditeur math : l'app ne quitte pas le plein écran
-        var previewBusy = { ink: false, icons: false, math: false };
+        var previewBusy = { ink: false, icons: false, math: false, find: false };
         function setPreviewBusy(key, on) {
           if (previewBusy[key] === on) return;
           previewBusy[key] = on;
-          __nfSend({ type: 'NF_BUSY', busy: previewBusy.ink || previewBusy.icons || previewBusy.math });
+          __nfSend({ type: 'NF_BUSY', busy: previewBusy.ink || previewBusy.icons || previewBusy.math || previewBusy.find });
         }
         var pendingMathRenders = {};
         var mathReqSeq = 0;
@@ -712,6 +761,7 @@ export const prepareHtmlPreview = (
             recordUndo('edit');
             undoPaused = true;
             try { previewInsert.putIcon(target, html); } finally { undoPaused = false; }
+            ensureChartResizers();
             emitDocChange();
           }, size);
         }
@@ -757,6 +807,7 @@ export const prepareHtmlPreview = (
           style: noteStyle,
           math: {
             onWrap: function(kind, text) { mathEditor.wrapSelection(kind, text); },
+            onInsertSymbol: function(tex, label) { mathEditor.insertSymbol(tex, label); },
             onOpenPalette: function(anchor) { mathEditor.openPalette(anchor); }
           },
           beforeChange: function() { recordUndo('edit'); },
@@ -766,12 +817,7 @@ export const prepareHtmlPreview = (
           icons: noteIconOptions,
           onAddIcon: function(target, x, y) { pickIconFor(target, x, y, ''); },
           onCreateChart: function(table) {
-            var rows = Array.from(table.querySelectorAll('tr')).map(function(tr) {
-              return Array.from(tr.querySelectorAll('th, td')).map(function(c) { return (c.textContent || '').trim(); });
-            }).filter(function(r) { return r.length > 0; });
-            var dataRows = rows.length > 1 ? rows.slice(1) : rows;
-            var raw = dataRows.map(function(r) { return r.length >= 2 ? r[0] + '; ' + r[1] : r[0]; }).filter(Boolean).join('\\n');
-            __nfSend({ type: 'NF_OPEN_CHART', rawData: raw });
+            __nfSend({ type: 'NF_OPEN_CHART', tableHtml: table.outerHTML });
           },
           style: noteStyle,
           onChange: emitDocChange,
@@ -1478,7 +1524,8 @@ export const prepareHtmlPreview = (
           if (outerSessions.length) {
             if (goToFinal || resumeOuter) {
               resumeOuterSession();
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
             } else {
               snippetSession = outerSessions.pop();
               endSnippetSession(false);
@@ -1747,7 +1794,8 @@ export const prepareHtmlPreview = (
                   activeColoredEl = null;
                 }
                 updateEditingColorOutline();
-                emitDocChange();
+                ensureChartResizers();
+            emitDocChange();
                 return;
               }
               exitColoredElement(coloredEl, e.shiftKey);
@@ -1798,7 +1846,8 @@ export const prepareHtmlPreview = (
                 e.preventDefault();
                 e.stopPropagation();
                 document.execCommand('insertText', false, '  ');
-                emitDocChange();
+                ensureChartResizers();
+            emitDocChange();
                 return;
               }
               // Entrée dans un <pre> : saut de ligne dans le même bloc (insertText de Chrome coupait le
@@ -1807,7 +1856,8 @@ export const prepareHtmlPreview = (
                 if (previewEditing.insertCodeNewline(document) || (!e.shiftKey && previewEditing.handleEnter(document))) {
                   e.preventDefault();
                   e.stopPropagation();
-                  emitDocChange();
+                  ensureChartResizers();
+            emitDocChange();
                   return;
                 }
               }
@@ -1870,7 +1920,8 @@ export const prepareHtmlPreview = (
                     sel.removeAllRanges();
                     sel.addRange(newR);
                   }
-                  emitDocChange();
+                  ensureChartResizers();
+            emitDocChange();
                   return;
                 }
               }
@@ -1897,7 +1948,8 @@ export const prepareHtmlPreview = (
                     document.execCommand('delete');
                   }
                 }
-                emitDocChange();
+                ensureChartResizers();
+            emitDocChange();
                 return;
               }
 
@@ -1932,7 +1984,8 @@ export const prepareHtmlPreview = (
                     sel.removeAllRanges();
                     sel.addRange(newR2);
                   }
-                  emitDocChange();
+                  ensureChartResizers();
+            emitDocChange();
                   return;
                 }
               }
@@ -1957,7 +2010,8 @@ export const prepareHtmlPreview = (
                   newR3.collapse(true);
                   sel.removeAllRanges();
                   sel.addRange(newR3);
-                  emitDocChange();
+                  ensureChartResizers();
+            emitDocChange();
                   return;
                 }
               }
@@ -1970,7 +2024,8 @@ export const prepareHtmlPreview = (
                 if (previewEditing.handleEnter(document)) {
                   e.preventDefault();
                   e.stopPropagation();
-                  emitDocChange();
+                  ensureChartResizers();
+            emitDocChange();
                   return;
                 }
               }
@@ -1989,7 +2044,8 @@ export const prepareHtmlPreview = (
                     newR4.collapse(true);
                     sel.removeAllRanges();
                     sel.addRange(newR4);
-                    emitDocChange();
+                    ensureChartResizers();
+            emitDocChange();
                     return;
                   }
                 }
@@ -2010,7 +2066,8 @@ export const prepareHtmlPreview = (
                     sel.removeAllRanges();
                     sel.addRange(r);
                   }
-                  emitDocChange();
+                  ensureChartResizers();
+            emitDocChange();
                   return;
                 }
               }
@@ -2156,7 +2213,8 @@ export const prepareHtmlPreview = (
                 sel.removeAllRanges();
                 sel.addRange(r);
               }
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
               return;
             }
           }
@@ -2186,7 +2244,8 @@ export const prepareHtmlPreview = (
                 sel.removeAllRanges();
                 sel.addRange(r);
               }
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
               return;
             }
           }
@@ -2248,13 +2307,15 @@ export const prepareHtmlPreview = (
                   dSel.removeAllRanges();
                   dSel.addRange(nr);
                 }
-                emitDocChange();
+                ensureChartResizers();
+            emitDocChange();
                 return;
               }
             }
           }
           if (type === 'deleteContentBackward' && previewInsert.deleteIcon()) {
             e.preventDefault();
+            ensureChartResizers();
             emitDocChange();
             return;
           }
@@ -2266,7 +2327,8 @@ export const prepareHtmlPreview = (
             if (previewEditing.keepEmptyFormat(document, type.indexOf('Forward') !== -1, targets.length ? targets[0] : null)) {
               e.preventDefault();
               updateEditingColorOutline();
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
               return;
             }
           }
@@ -2281,7 +2343,8 @@ export const prepareHtmlPreview = (
             }
             if (autoPairs.surround(document, e.data)) {
               e.preventDefault();
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
               return;
             }
             var opensPair = autoPairs.opens(document, e.data);
@@ -2289,7 +2352,8 @@ export const prepareHtmlPreview = (
               e.preventDefault();
               exitArmedAt = null;
               if (opensPair) autoPairs.close(document, e.data);
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
               checkForSnippetTrigger();
             } else if (opensPair) {
               pendingPair = e.data;
@@ -2498,7 +2562,8 @@ export const prepareHtmlPreview = (
               if (singleMjx) singleMjx.remove();
               else r.deleteContents();
               syncSelectedMathHighlight();
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
             }
           }
         }
@@ -2518,7 +2583,8 @@ export const prepareHtmlPreview = (
             if (mathEditor.pasteContent(clipHtml, text)) {
               e.preventDefault();
               e.stopPropagation();
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
               return;
             }
           }
@@ -2538,7 +2604,8 @@ export const prepareHtmlPreview = (
             var sel = window.getSelection();
             if (sel && sel.rangeCount > 0) {
               previewEditing.insertFragment(document, fragment);
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
             }
             return;
           }
@@ -2556,7 +2623,8 @@ export const prepareHtmlPreview = (
               e.stopPropagation();
               previewEditing.insertFragment(document, cleaned);
               refreshPastedMath();
-              emitDocChange();
+              ensureChartResizers();
+            emitDocChange();
               return;
             }
           }
@@ -2565,6 +2633,7 @@ export const prepareHtmlPreview = (
           if (previewEditing.pasteText(document, text)) {
             e.preventDefault();
             e.stopPropagation();
+            ensureChartResizers();
             emitDocChange();
           }
         }, true);
@@ -2620,10 +2689,171 @@ export const prepareHtmlPreview = (
           }
         });
 
-        // Interception des clics sur les graphiques stats pour les réouvrir et modifier
+        // Interaction avancée sur les graphiques : infobulle coordonnées, masquage légende, redimensionnement & menu clic droit
         var chartEditSeq = 0;
+        var lastChartResizeAt = 0;
+        var chartTooltipEl = null;
+        var chartCtxMenuEl = null;
+        if (document.head && !document.getElementById('nf-chart-ui-style')) {
+          var cs = document.createElement('style');
+          cs.id = 'nf-chart-ui-style';
+          cs.setAttribute('data-injected-preview-helpers', 'true');
+          cs.textContent = [
+            'figure.nf-chart{position:relative;display:inline-block;max-width:100%;}',
+            'figure.nf-chart:hover .nf-chart-legend,figure.nf-chart svg:hover .nf-chart-legend{opacity:0;pointer-events:none;}',
+            '.nf-chart-resizer{position:absolute;right:6px;bottom:6px;width:14px;height:14px;border-right:2.5px solid #38bdf8;border-bottom:2.5px solid #38bdf8;border-radius:0 0 3px 0;cursor:nwse-resize;opacity:0;transition:opacity .15s;z-index:20;}',
+            'figure.nf-chart:hover .nf-chart-resizer{opacity:.88;}',
+            '#nf-chart-tooltip{position:fixed;z-index:9999999;pointer-events:none;background:rgba(17,24,39,0.96);color:#f8fafc;border:1px solid rgba(56,189,248,0.6);border-radius:6px;padding:3px 8px;font:600 11.5px Inter,system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,0.45);display:none;white-space:nowrap;}',
+            '#nf-chart-ctx-menu{position:fixed;z-index:9999999;min-width:220px;background:#18181b;color:#e4e4e7;border:1px solid rgba(255,255,255,0.16);border-radius:8px;padding:6px;box-shadow:0 14px 36px rgba(0,0,0,0.65);font:12.5px "Segoe UI",system-ui,sans-serif;user-select:none;}',
+            '.nf-chart-ctx-item{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:5px;cursor:pointer;}',
+            '.nf-chart-ctx-item:hover{background:rgba(56,189,248,0.16);}',
+            '.nf-chart-ctx-sep{height:1px;background:rgba(255,255,255,0.1);margin:4px 0;}'
+          ].join('');
+          document.head.appendChild(cs);
+        }
+        function ensureChartResizers() {
+          var figs = document.querySelectorAll('figure.nf-chart[data-nf-chart]');
+          for (var i = 0; i < figs.length; i++) {
+            var fg = figs[i];
+            if (!fg.querySelector('.nf-chart-resizer')) {
+              var rz = document.createElement('span');
+              rz.className = 'nf-chart-resizer';
+              rz.setAttribute('data-injected-preview-helpers', 'true');
+              rz.setAttribute('contenteditable', 'false');
+              rz.title = 'Glisser pour redimensionner';
+              fg.appendChild(rz);
+            }
+          }
+        }
+        ensureChartResizers();
+        function closeChartCtxMenu() {
+          if (chartCtxMenuEl) {
+            chartCtxMenuEl.remove();
+            chartCtxMenuEl = null;
+          }
+        }
+        document.addEventListener('pointerdown', function(e) {
+          if (chartCtxMenuEl && !(e.target && chartCtxMenuEl.contains(e.target))) {
+            closeChartCtxMenu();
+          }
+        }, true);
+        document.addEventListener('mousemove', function(e) {
+          var target = e.target;
+          var ptEl = target && target.closest ? target.closest('figure.nf-chart [data-nf-tip]') : null;
+          if (ptEl) {
+            if (!chartTooltipEl) {
+              chartTooltipEl = document.createElement('div');
+              chartTooltipEl.id = 'nf-chart-tooltip';
+              chartTooltipEl.setAttribute('data-injected-preview-helpers', 'true');
+              document.body.appendChild(chartTooltipEl);
+            }
+            chartTooltipEl.textContent = ptEl.getAttribute('data-nf-tip') || '';
+            chartTooltipEl.style.display = 'block';
+            chartTooltipEl.style.left = Math.min(window.innerWidth - 160, e.clientX + 12) + 'px';
+            chartTooltipEl.style.top = Math.max(8, e.clientY - 28) + 'px';
+          } else if (chartTooltipEl) {
+            chartTooltipEl.style.display = 'none';
+          }
+        }, true);
+        document.addEventListener('mousedown', function(e) {
+          if (e.button !== 0 || !isLiveEditEnabled) return;
+          var rz = e.target && e.target.closest ? e.target.closest('.nf-chart-resizer') : null;
+          if (!rz) return;
+          var fig = rz.closest('figure.nf-chart[data-nf-chart]');
+          var svg = fig ? fig.querySelector('svg') : null;
+          if (!fig || !svg) return;
+          e.preventDefault();
+          e.stopPropagation();
+          closeChartCtxMenu();
+          var rect = svg.getBoundingClientRect();
+          var startX = e.clientX;
+          var startY = e.clientY;
+          var startW = rect.width || 580;
+          var startH = rect.height || 330;
+          var curW = Math.round(startW);
+          var curH = Math.round(startH);
+          function onMove(mv) {
+            curW = Math.round(Math.max(300, Math.min(1200, startW + (mv.clientX - startX))));
+            curH = Math.round(Math.max(200, Math.min(800, startH + (mv.clientY - startY))));
+            svg.style.maxWidth = curW + 'px';
+            svg.style.width = curW + 'px';
+            svg.style.height = curH + 'px';
+          }
+          function onUp() {
+            window.removeEventListener('mousemove', onMove, true);
+            window.removeEventListener('mouseup', onUp, true);
+            lastChartResizeAt = Date.now();
+            var id = fig.getAttribute('data-nf-chart-edit') || ('ch' + (++chartEditSeq));
+            fig.setAttribute('data-nf-chart-edit', id);
+            __nfSend({
+              type: 'NF_RESIZE_CHART',
+              chartSpec: fig.getAttribute('data-nf-chart') || '',
+              editId: id,
+              width: curW,
+              height: curH
+            });
+          }
+          window.addEventListener('mousemove', onMove, true);
+          window.addEventListener('mouseup', onUp, true);
+        }, true);
+        document.addEventListener('contextmenu', function(e) {
+          var fig = e.target && e.target.closest ? e.target.closest('figure.nf-chart[data-nf-chart]') : null;
+          if (!fig || !isLiveEditEnabled) return;
+          e.preventDefault();
+          e.stopPropagation();
+          closeChartCtxMenu();
+          var rawSpec = fig.getAttribute('data-nf-chart') || '{}';
+          var parsedSpec = {};
+          try { parsedSpec = JSON.parse(rawSpec); } catch (_err) {}
+          var id = fig.getAttribute('data-nf-chart-edit') || ('ch' + (++chartEditSeq));
+          fig.setAttribute('data-nf-chart-edit', id);
+          var menu = document.createElement('div');
+          menu.id = 'nf-chart-ctx-menu';
+          menu.setAttribute('data-injected-preview-helpers', 'true');
+          menu.setAttribute('contenteditable', 'false');
+          var toggles = [];
+          if (parsedSpec.type === 'scatter') {
+            toggles.push({ key: 'showMeanPoint', label: 'Point moyen G (barycentre)', def: true });
+            toggles.push({ key: 'showRegression', label: 'Droite de régression', def: true });
+            toggles.push({ key: 'showMeanLines', label: 'Lignes moyennes (x̄, ȳ)', def: false });
+            toggles.push({ key: 'showExtrema', label: 'Extrema (Min / Max)', def: false });
+          }
+          toggles.push({ key: 'showLegend', label: 'Légende', def: true });
+          toggles.push({ key: 'showGrid', label: 'Grille', def: true });
+          toggles.push({ key: 'showValues', label: 'Valeurs sur le graphe', def: true });
+          toggles.push({ key: 'showStats', label: 'Résumé statistique', def: true });
+          toggles.forEach(function(item) {
+            var row = document.createElement('div');
+            row.className = 'nf-chart-ctx-item';
+            var checked = parsedSpec[item.key] !== undefined ? !!parsedSpec[item.key] : item.def;
+            row.innerHTML = '<span style="width:14px;color:#38bdf8;font-weight:700;">' + (checked ? '✓' : '') + '</span><span>' + item.label + '</span>';
+            row.addEventListener('click', function() {
+              parsedSpec[item.key] = !checked;
+              closeChartCtxMenu();
+              __nfSend({ type: 'NF_UPDATE_CHART', chartSpec: JSON.stringify(parsedSpec), editId: id });
+            });
+            menu.appendChild(row);
+          });
+          var sep = document.createElement('div');
+          sep.className = 'nf-chart-ctx-sep';
+          menu.appendChild(sep);
+          var editRow = document.createElement('div');
+          editRow.className = 'nf-chart-ctx-item';
+          editRow.innerHTML = '<span style="width:14px;">✎</span><span>Ouvrir l’éditeur complet…</span>';
+          editRow.addEventListener('click', function() {
+            closeChartCtxMenu();
+            __nfSend({ type: 'NF_OPEN_CHART', chartSpec: fig.getAttribute('data-nf-chart') || '', editId: id });
+          });
+          menu.appendChild(editRow);
+          document.body.appendChild(menu);
+          menu.style.left = Math.min(window.innerWidth - 236, Math.max(8, e.clientX)) + 'px';
+          menu.style.top = Math.min(window.innerHeight - (menu.offsetHeight || 240) - 8, Math.max(8, e.clientY)) + 'px';
+          chartCtxMenuEl = menu;
+        }, true);
         document.addEventListener('click', function(e) {
           if (!isLiveEditEnabled) return;
+          if (Date.now() - lastChartResizeAt < 250) return;
+          if (e.target && e.target.closest && e.target.closest('.nf-chart-resizer, #nf-chart-ctx-menu')) return;
           var fig = e.target && e.target.closest ? e.target.closest('figure.nf-chart[data-nf-chart]') : null;
           if (!fig) return;
           e.preventDefault();
@@ -2703,7 +2933,8 @@ export const prepareHtmlPreview = (
                 cr.setStart(sp, 1);
                 cr.collapse(true);
                 setCaret(cr);
-                emitDocChange();
+                ensureChartResizers();
+            emitDocChange();
                 return;
               }
             }
@@ -2917,6 +3148,41 @@ export const prepareHtmlPreview = (
           setTimeout(updateLineMap, 80);
           setTimeout(updateLineMap, 400);
         });
+
+        // Frappe dans le code : contenu du <body> remplacé sur place, sans recharger (position, MathJax
+        // déjà chargé et interface gardés). Ce n'est pas une saisie dans l'aperçu : rien n'est renvoyé.
+        function applyBodyFromCode(html) {
+          var body = document.body;
+          if (!body) return;
+          // Une formule ouverte dans l'éditeur visuel est remplacée avec le reste : l'éditeur, détaché,
+          // se referme sans rien changer au prochain clic
+          if (snippetSession) endSnippetSession(false);
+          // Ctrl+Z dans l'aperçu revient à l'état d'avant cette modification du code
+          recordUndo('edit');
+          var kept = [];
+          for (var c = body.firstElementChild; c; c = c.nextElementSibling) {
+            if (c.matches('[data-injected-preview-helpers], #preview-snippet-menu')) kept.push(c);
+          }
+          // Position gardée : le nouveau contenu est d'abord plus court (images à recharger, formules à
+          // redessiner), le navigateur ramenait alors la page vers le haut et cette position était retenue
+          var keepY = window.scrollY || 0;
+          body.innerHTML = html;
+          kept.forEach(function(el) { body.appendChild(el); });
+          if (keepY > 0) startRestore(keepY, 0, false);
+          try { inkTool.refresh(); } catch (e) { console.error('[Aperçu] dessin', e); }
+          try { ensureChartResizers(); } catch (e) { console.error('[Aperçu] graphiques', e); }
+          try { codeColors.refresh(); } catch (e) { console.error('[Aperçu] couleurs du code', e); }
+          updateLineMap();
+          previewFind.refresh();
+          var MJ = window.MathJax;
+          if (MJ && typeof MJ.typesetPromise === 'function') {
+            try { if (typeof MJ.typesetClear === 'function') MJ.typesetClear(); } catch (e) { console.error('[Aperçu] MathJax', e); }
+            MJ.typesetPromise([body]).then(function() {
+              if (window.__nfTagMath) window.__nfTagMath();
+              updateLineMap();
+            }).catch(function(e) { console.error('[Aperçu] MathJax', e); });
+          }
+        }
         window.addEventListener('resize', updateLineMap);
 
         // Helper pour rapporter le scroll actuel au parent
@@ -3043,7 +3309,16 @@ export const prepareHtmlPreview = (
             } else {
               previewEditing.insertFragment(document, tplChart.content);
             }
+            ensureChartResizers();
             emitDocChange();
+          } else if (event.data.type === 'NF_SYNC_BODY') {
+            previewSuggest.dismiss();
+            applyBodyFromCode(event.data.html);
+          } else if (event.data.type === 'NF_OPEN_FIND') {
+            var findSel = window.getSelection();
+            previewFind.open(findSel && !findSel.isCollapsed ? findSel.toString() : '');
+          } else if (event.data.type === 'NF_INLINE_SUGGEST') {
+            previewSuggest.receive(event.data.id, event.data.text);
           } else if (event.data.type === 'SET_SHORTCUTS') {
             nfShortcuts = Array.isArray(event.data.combos) ? event.data.combos : [];
           } else if (event.data.type === 'SET_PREVIEW_THEME') {
@@ -3194,7 +3469,7 @@ export const prepareHtmlPreview = (
     htmlWithBodyEditable = `<body contenteditable="${isEditable ? 'true' : 'false'}" spellcheck="false">${htmlWithBodyEditable}</body>`
   }
 
-  const shim = previewShim(issuePreviewToken())
+  const shim = previewShim(issuePreviewToken(tokenSlot))
   if (htmlWithBodyEditable.includes('</head>')) {
     return insertAtDocumentStart(
       htmlWithBodyEditable.replace('</head>', () => enhancementBundle + '</head>'),
@@ -3211,6 +3486,10 @@ export const prepareHtmlPreview = (
   return shim + enhancementBundle + htmlWithBodyEditable
 }
 
+/** Même texte de note, fins de ligne Windows ou non. */
+const sameNoteText = (a: string, b: string): boolean =>
+  a === b || a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n')
+
 export default function CodeWorkspace({
   shortcutCombos = [],
   value,
@@ -3218,6 +3497,7 @@ export default function CodeWorkspace({
   currentFilePath,
   contentFilePath = currentFilePath,
   editorMode,
+  readerMode = false,
   isHtmlFullscreen: externalFullscreen,
   allNotes = [],
   zoomLevel,
@@ -3295,13 +3575,48 @@ export default function CodeWorkspace({
   const [debouncedVersion, setDebouncedVersion] = useState(0)
 
   // État et références pour l'Aperçu Interactif Obsidian (écriture directe de texte/code et snippets dans le preview)
-  const isLivePreviewEditable = true
+  const isLivePreviewEditable = !readerMode
   const lastEmittedPreviewHtmlRef = useRef<string>('')
   const lastMemoizedSrcDocRef = useRef<string>('')
   const lastPreviewMutationTimeRef = useRef<number>(0)
   const previewPendingSinceRef = useRef<number | null>(null)
   const wasCodeOnlyRef = useRef<boolean>(editorMode === 'edit')
   const isSyncingToMonacoRef = useRef<boolean>(false)
+  // Jetons de cet aperçu gardés à part de ceux des autres (plein écran, autre CodeWorkspace)
+  const previewTokenSlot = 'workspace-' + useId()
+  // Aperçu en retard sur le code : le texte d'où vient le document affiché (renderedSourceRef : celui
+  // du dernier rendu, ou la dernière saisie acceptée de l'aperçu) comparé au texte actuel de la note.
+  // Une saisie dans un aperçu en retard renverrait l'ancienne version de la note et effacerait ce qui
+  // vient d'être écrit dans le code : elle est refusée et l'aperçu rechargé avec le contenu à jour.
+  // (Un compteur de frappes, essayé avant, comptait aussi les recopies faites par l'app et les fins de
+  // ligne Windows : l'aperçu se croyait en retard et refusait chaque lettre.)
+  const renderedSourceRef = useRef<string | null>(null)
+  // Mise à jour sur place (previewSync.ts) : texte du dernier rendu complet (son <head>, MathJax
+  // chargé ou non), document que l'iframe a fini de charger, et <body> à envoyer après le rendu
+  const loadedSourceRef = useRef<string | null>(null)
+  const loadedFrameDocRef = useRef<string | null>(null)
+  const pendingBodySyncRef = useRef<string | null>(null)
+  const valueRef = useRef(value)
+  valueRef.current = value
+  const pendingPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const latestNoteText = (): string => {
+    const editor = editorRef.current
+    return editor ? editor.getValue() : valueRef.current
+  }
+  const isPreviewBehindCode = (): boolean =>
+    renderedSourceRef.current !== null && !sameNoteText(renderedSourceRef.current, latestNoteText())
+  const flushPreviewNow = (): void => {
+    if (pendingPreviewTimerRef.current !== null) {
+      clearTimeout(pendingPreviewTimerRef.current)
+      pendingPreviewTimerRef.current = null
+    }
+    lastPreviewMutationTimeRef.current = 0
+    lastEmittedPreviewHtmlRef.current = ''
+    previewPendingSinceRef.current = null
+    debouncedFileRef.current = contentFilePathRef.current
+    setDebouncedSrc(latestNoteText().replace(/\r\n/g, '\n'))
+    setDebouncedVersion((v) => v + 1)
+  }
 
   // Références pour le Copilote IA inline
   const isCopilotEnabledRef = useRef(isCopilotEnabled)
@@ -3311,10 +3626,66 @@ export default function CodeWorkspace({
 
   useEffect(() => {
     const cleanup = registerInlineCopilot(isCopilotEnabledRef, copilotModelRef)
-    return () => cleanup()
+    let extCleanup: (() => void) | null = null
+    let disposed = false
+
+    const loadExts = async (): Promise<void> => {
+      try {
+        if (!window.api?.listExtensions) return
+        const list = await window.api.listExtensions()
+        if (disposed) return
+        if (extCleanup) extCleanup()
+        extCleanup = registerVscodeExtensionContributions(list)
+      } catch {
+        // ignore extension load failure
+      }
+    }
+    void loadExts()
+    const onExtsChanged = (): void => {
+      void loadExts()
+    }
+    const onMonacoTheme = (e: Event): void => {
+      const themeId = (e as CustomEvent<string>).detail
+      if (themeId && monacoRef.current) {
+        try {
+          monacoRef.current.editor.setTheme(themeId)
+        } catch {
+          // ignore invalid theme
+        }
+      }
+    }
+    window.addEventListener('nf-extensions-changed', onExtsChanged)
+    window.addEventListener('nf-monaco-theme', onMonacoTheme)
+
+    return () => {
+      disposed = true
+      cleanup()
+      if (extCleanup) extCleanup()
+      window.removeEventListener('nf-extensions-changed', onExtsChanged)
+      window.removeEventListener('nf-monaco-theme', onMonacoTheme)
+    }
   }, [])
 
   const isFullscreen = externalFullscreen !== undefined ? externalFullscreen : internalFullscreen
+
+  // Ctrl+F tapé hors de l'aperçu (curseur ni dans le code ni dans un champ) : recherche de l'aperçu.
+  // Dans le code, Monaco garde la sienne ; en plein écran, c'est App qui relaie vers son iframe.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return
+      if (isFullscreen || editorMode === 'edit' || !isHtml) return
+      if (editorRef.current?.hasTextFocus()) return
+      const active = document.activeElement
+      if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.nodeName)) return
+      const frame = iframeRef.current
+      if (!frame?.contentWindow) return
+      e.preventDefault()
+      frame.focus()
+      frame.contentWindow.postMessage({ type: 'NF_OPEN_FIND' }, '*')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isFullscreen, editorMode, isHtml])
   const insertBar = useInsertBar()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const monacoRef = useRef<typeof import('monaco-editor') | null>(null)
@@ -3484,12 +3855,17 @@ export default function CodeWorkspace({
     wasCodeOnlyRef.current = false
     const sourceFile = contentFilePath
     const handler = setTimeout(() => {
+      pendingPreviewTimerRef.current = null
       previewPendingSinceRef.current = null
       debouncedFileRef.current = sourceFile
       setDebouncedSrc(value)
       setDebouncedVersion((v) => v + 1)
     }, delay)
-    return () => clearTimeout(handler)
+    pendingPreviewTimerRef.current = handler
+    return () => {
+      clearTimeout(handler)
+      if (pendingPreviewTimerRef.current === handler) pendingPreviewTimerRef.current = null
+    }
   }, [value, editorMode, contentFilePath])
 
   // Contenu d'une note qu'on vient d'ouvrir : aperçu tout de suite, sans attendre le délai de frappe
@@ -3636,7 +4012,16 @@ export default function CodeWorkspace({
         ) {
           return
         }
+        // Aperçu rendu avant la dernière frappe dans le code : sa version de la note est ancienne,
+        // l'enregistrer effacerait ce qui vient d'être tapé dans le code. Rechargé avec le contenu à jour.
+        if (isPreviewBehindCode()) {
+          console.warn('[Aperçu] saisie ignorée : aperçu en retard sur le code, rechargement')
+          flushPreviewNow()
+          return
+        }
         const newHtml = message.html.replace(/\r\n/g, '\n')
+        // Le document de l'aperçu est maintenant cette version (base de la comparaison avec le code)
+        renderedSourceRef.current = newHtml
 
         if (newHtml !== lastEmittedPreviewHtmlRef.current) {
           lastEmittedPreviewHtmlRef.current = newHtml
@@ -3690,10 +4075,44 @@ export default function CodeWorkspace({
           } catch {
             parsedSpec = null
           }
+        } else if (message.tableHtml) {
+          parsedSpec = inferChartSpecFromTableHtml(message.tableHtml)
         } else if (message.rawData !== undefined) {
           parsedSpec = { rawData: message.rawData }
         }
         setChartModal({ open: true, initialSpec: parsedSpec, editId: message.editId })
+      } else if (message.type === 'NF_INLINE_REQUEST') {
+        void answerPreviewInlineRequest(
+          iframeRef.current?.contentWindow,
+          message,
+          isCopilotEnabledRef.current
+        )
+      } else if (message.type === 'NF_RESIZE_CHART') {
+        try {
+          const parsed = JSON.parse(message.chartSpec) as ChartSpec
+          const html = renderChartFigureHtml({
+            ...parsed,
+            width: message.width,
+            height: message.height
+          })
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: 'NF_INSERT_CHART', html, editId: message.editId },
+            '*'
+          )
+        } catch {
+          // ignore malformed chart spec
+        }
+      } else if (message.type === 'NF_UPDATE_CHART') {
+        try {
+          const parsed = JSON.parse(message.chartSpec) as ChartSpec
+          const html = renderChartFigureHtml(parsed)
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: 'NF_INSERT_CHART', html, editId: message.editId },
+            '*'
+          )
+        } catch {
+          // ignore malformed chart spec
+        }
       }
     }
     window.addEventListener('message', handleMessage)
@@ -3778,6 +4197,8 @@ export default function CodeWorkspace({
   }, [isFullscreen, currentFilePath, isHtml])
 
   const handleIframeLoad = () => {
+    // Le document chargé est celui du dernier rendu complet : les mises à jour sur place sont possibles
+    loadedFrameDocRef.current = lastMemoizedSrcDocRef.current
     try {
       // contenteditable et spellcheck sont déjà posés sur le <body> par prepareHtmlPreview : l'app ne
       // touche plus au document de l'aperçu (chantier 3b-2)
@@ -3882,6 +4303,27 @@ export default function CodeWorkspace({
       return lastMemoizedSrcDocRef.current
     }
 
+    // Même note, document chargé : on met à jour le <body> sur place au lieu de recharger (voir
+    // src/shared/previewSync.ts). Le message part après le rendu (effet plus bas).
+    if (
+      lastMemoizedSrcDocRef.current &&
+      srcDocFileRef.current === currentFilePath &&
+      loadedFrameDocRef.current === lastMemoizedSrcDocRef.current &&
+      loadedSourceRef.current !== null
+    ) {
+      // Rien de nouveau : on ne touche pas au document (le curseur de l'aperçu serait perdu)
+      const shown = renderedSourceRef.current
+      if (shown !== null && sameNoteText(shown, debouncedSrc)) {
+        return lastMemoizedSrcDocRef.current
+      }
+      const sync = decidePreviewSync(loadedSourceRef.current, debouncedSrc, injectSourceLines)
+      if (sync.kind === 'patch') {
+        pendingBodySyncRef.current = sync.body
+        renderedSourceRef.current = debouncedSrc
+        return lastMemoizedSrcDocRef.current
+      }
+    }
+
     let savedRatio = activePreviewRatioRef.current || 0
     let savedScrollY = activePreviewScrollYRef.current || 0
     try {
@@ -3900,8 +4342,12 @@ export default function CodeWorkspace({
       savedScrollY,
       snippets,
       isLivePreviewEditable,
-      currentFilePath
+      currentFilePath,
+      previewTokenSlot
     )
+    renderedSourceRef.current = debouncedSrc
+    loadedSourceRef.current = debouncedSrc
+    pendingBodySyncRef.current = null
     lastMemoizedSrcDocRef.current = prepared
     srcDocFileRef.current = currentFilePath
     return prepared
@@ -3915,6 +4361,14 @@ export default function CodeWorkspace({
     snippets,
     isLivePreviewEditable
   ])
+
+  // Mise à jour sur place décidée par le rendu : envoyée à l'aperçu une fois le rendu fait
+  useEffect(() => {
+    const body = pendingBodySyncRef.current
+    if (body === null) return
+    pendingBodySyncRef.current = null
+    iframeRef.current?.contentWindow?.postMessage({ type: 'NF_SYNC_BODY', html: body }, '*')
+  }, [memoizedSrcDoc, debouncedVersion, debouncedSrc])
 
   // Barre d'insertion : dans le code s'il a le curseur (ou s'il est seul affiché), sinon dans l'aperçu
   const insertInCode = (item: InsertItem): boolean => {
@@ -3945,7 +4399,7 @@ export default function CodeWorkspace({
 
   return (
     <InsertFrame
-      open={insertBar.open && isHtml && !isZenMode && !isFullscreen}
+      open={insertBar.open && isHtml && !isZenMode && !isFullscreen && !readerMode}
       layout={insertBar.layout}
       getFrame={() => (editorMode === 'edit' ? null : iframeRef.current)}
       insertInCode={insertInCode}
@@ -4166,6 +4620,9 @@ export default function CodeWorkspace({
                 autoClosingComments: 'always',
                 quickSuggestions: { other: true, comments: false, strings: true },
                 suggestOnTriggerCharacters: true,
+                // Le texte fantôme de la suggestion passe avant la liste de complétion : en HTML elle
+                // est ouverte presque en permanence et Monaco masquait la suggestion derrière elle
+                inlineSuggest: { enabled: true, suppressSuggestions: true },
                 acceptSuggestionOnEnter: 'on',
                 tabCompletion: 'on',
                 snippetSuggestions: 'top',
@@ -4227,6 +4684,13 @@ export default function CodeWorkspace({
         >
           {/* Iframe Viewport Area - Plein écran sans sous-barre encombrante */}
           <div
+            // Souris qui arrive sur l'aperçu après une frappe dans le code : l'afficher tout de suite,
+            // sans attendre le délai de frappe, pour que la saisie qui suit parte de la bonne version
+            onMouseEnter={() => {
+              if (isHtml && isPreviewBehindCode()) {
+                flushPreviewNow()
+              }
+            }}
             style={{
               flex: 1,
               width: '100%',

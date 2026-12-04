@@ -122,7 +122,60 @@ export function createMathAst(): MathAstApi {
     '\\quad': ' ',
     '\\qquad': '  ',
     '\\,': ' ',
-    '\\;': ' '
+    '\\;': ' ',
+    '\\:': ' ',
+    '\\!': '',
+    '\\ ': ' ',
+    '\\mid': '∣',
+    '\\nmid': '∤',
+    '\\Rightarrow': '⇒',
+    '\\Leftarrow': '⇐',
+    '\\Leftrightarrow': '⇔',
+    '\\leftrightarrow': '↔',
+    '\\longrightarrow': '⟶',
+    '\\circ': '∘',
+    '\\star': '⋆',
+    '\\ast': '∗',
+    '\\bullet': '•',
+    '\\prime': '′',
+    '\\angle': '∠',
+    '\\triangle': '△',
+    '\\degree': '°',
+    '\\langle': '⟨',
+    '\\rangle': '⟩',
+    '\\lfloor': '⌊',
+    '\\rfloor': '⌋',
+    '\\lceil': '⌈',
+    '\\rceil': '⌉',
+    '\\leqslant': '⩽',
+    '\\geqslant': '⩾',
+    '\\vee': '∨',
+    '\\wedge': '∧',
+    '\\oplus': '⊕',
+    '\\otimes': '⊗',
+    '\\aleph': 'ℵ',
+    '\\ell': 'ℓ',
+    '\\hbar': 'ℏ',
+    '\\vdots': '⋮',
+    '\\ddots': '⋱',
+    // Caractères réservés de TeX : gardés comme symboles pour être réécrits échappés
+    '\\{': '{',
+    '\\}': '}',
+    '\\%': '%',
+    '\\$': '$',
+    '\\&': '&',
+    '\\#': '#',
+    '\\_': '_',
+    '\\|': '‖'
+  }
+
+  // Fonctions usuelles (\sin, \ln…) : symboles affichés par leur nom
+  const FUNCTION_NAMES = (
+    'sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth ln log lg exp max min ' +
+    'sup inf det dim ker deg gcd lcm arg Pr mod bmod liminf limsup'
+  ).split(' ')
+  for (let i = 0; i < FUNCTION_NAMES.length; i++) {
+    KNOWN_SYMBOLS['\\' + FUNCTION_NAMES[i]] = FUNCTION_NAMES[i]
   }
 
   function serialize(root: MathSlot): string {
@@ -314,6 +367,38 @@ export function createMathAst(): MathAstApi {
       return content
     }
 
+    /** Argument de commande : `{…}`, ou un seul caractère / une seule commande (`\frac12`, `\sqrt x`). */
+    function readArg(): string | null {
+      skipWs()
+      if (src.charAt(pos) === '{') return readBraced()
+      if (pos >= src.length || src.charAt(pos) === '}') return null
+      if (src.charAt(pos) === '\\') return readCommand()
+      pos++
+      return src.charAt(pos - 1)
+    }
+
+    /** Commande inconnue : gardée telle quelle avec ses arguments `{…}` (et `[…]`), relue à l'identique. */
+    function readUnknownCommand(cmd: string): MathNode {
+      let tex = cmd
+      let label = /^\\[a-zA-Z]+$/.test(cmd) ? cmd.slice(1) : cmd
+      let lastArg: string | null = null
+      // Les arguments suivent la commande sans espace (\boxed{x}, \color{red}{x}, \overset{a}{b})
+      for (let k = 0; k < 3; k++) {
+        const ch = src.charAt(pos)
+        if (ch !== '{' && ch !== '[') break
+        const start = pos
+        const arg = ch === '{' ? readBraced() : readBracket()
+        if (arg === null) {
+          pos = start
+          break
+        }
+        tex += src.slice(start, pos)
+        if (ch === '{') lastArg = arg
+      }
+      if (lastArg !== null) label = lastArg.replace(/\\/g, '') || label
+      return { kind: 'symbol', tex, label }
+    }
+
     function readScriptArg(): MathSlot | null {
       skipWs()
       if (src.charAt(pos) === '{') {
@@ -358,16 +443,16 @@ export function createMathAst(): MathAstApi {
           }
           const cmd = readCommand()
           if (cmd === '\\frac' || cmd === '\\dfrac' || cmd === '\\tfrac') {
-            const n = readBraced()
-            const d = readBraced()
+            const n = readArg()
+            const d = readArg()
             if (n === null || d === null) return null
             const numAst = parse(n)
             const denAst = parse(d)
             if (!numAst || !denAst) return null
             nodes.push({ kind: 'frac', num: numAst, den: denAst, inline: cmd === '\\tfrac' })
           } else if (cmd === '\\binom') {
-            const t = readBraced()
-            const b = readBraced()
+            const t = readArg()
+            const b = readArg()
             if (t === null || b === null) return null
             const topAst = parse(t)
             const botAst = parse(b)
@@ -375,7 +460,7 @@ export function createMathAst(): MathAstApi {
             nodes.push({ kind: 'binom', top: topAst, bottom: botAst })
           } else if (cmd === '\\sqrt') {
             const opt = readBracket()
-            const b = readBraced()
+            const b = readArg()
             if (b === null) return null
             const idxAst = opt !== null ? parse(opt) : null
             const bodyAst = parse(b)
@@ -461,6 +546,8 @@ export function createMathAst(): MathAstApi {
             const innerRaw = src.slice(pos, endIdx)
             pos = endIdx + endTag.length
             const rowStrs = innerRaw.split('\\\\')
+            // `\\` après la dernière ligne (habituel en LaTeX) : pas de ligne vide en plus
+            if (rowStrs.length > 1 && !rowStrs[rowStrs.length - 1].trim()) rowStrs.pop()
             const rows: MathSlot[][] = []
             for (let r = 0; r < rowStrs.length; r++) {
               const cols = rowStrs[r].split('&')
@@ -490,11 +577,14 @@ export function createMathAst(): MathAstApi {
             })
           } else if (KNOWN_SYMBOLS[cmd] !== undefined) {
             nodes.push({ kind: 'symbol', tex: cmd, label: KNOWN_SYMBOLS[cmd] })
-            if (src.charAt(pos) === ' ') pos++
-          } else if (cmd === '\\{' || cmd === '\\}' || cmd === '\\%' || cmd === '\\$') {
-            pushText(nodes, cmd.slice(1))
+            if (/^\\[a-zA-Z]+$/.test(cmd) && src.charAt(pos) === ' ') pos++
+          } else if (cmd === '\\') {
+            // Barre oblique seule en fin de formule : gardée comme texte
+            pushText(nodes, '\\')
           } else {
-            return null
+            // Commande inconnue (\boxed, \color, \pmod, \displaystyle…) : conservée telle quelle
+            nodes.push(readUnknownCommand(cmd))
+            if (/^\\[a-zA-Z]+$/.test(cmd) && src.charAt(pos) === ' ') pos++
           }
         } else if (ch === '^' || ch === '_') {
           const isSup = ch === '^'

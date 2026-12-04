@@ -3,6 +3,13 @@ import type { SavedShape } from '../shared/noteShapes'
 import { RenameOperationPlan } from '../shared/linkUpdater'
 import { NoteTemplate, TemplateContext } from '../shared/sessionDetector'
 import { PdfAnnotation } from '../shared/pdfAnnotations'
+import type {
+  CustomExtensionKind,
+  InlineAiConfig,
+  InlineCompletionRequest,
+  InstalledExtension,
+  LocalVscodeExtensionInfo
+} from '../shared/vscodeExtensions'
 import type { VaultInfo } from '../shared/vaults'
 
 export type ExternalChangeReason = 'changed' | 'deleted' | 'unknown'
@@ -258,6 +265,44 @@ interface CustomAPI {
   }) => Promise<{ success: boolean; relativePath: string; error?: string }>
   getPdfAnnotations: (pdfRelativePath: string) => Promise<PdfAnnotation[]>
   savePdfAnnotations: (pdfRelativePath: string, annotations: PdfAnnotation[]) => Promise<boolean>
+  getInlineAiConfig: () => Promise<InlineAiConfig>
+  saveInlineAiConfig: (patch: Partial<InlineAiConfig>) => Promise<InlineAiConfig>
+  aiInlineComplete: (req: InlineCompletionRequest) => Promise<{ text: string; error?: string }>
+  copilotLspStatus: () => Promise<{
+    status: string
+    user?: string
+    userCode?: string
+    verificationUri?: string
+    error?: string
+  }>
+  copilotLspSignIn: () => Promise<{
+    status: string
+    user?: string
+    userCode?: string
+    verificationUri?: string
+    error?: string
+  }>
+  copilotLspConfirm: (userCode: string) => Promise<{ status: string; user?: string; error?: string }>
+  copilotLspSignOut: () => Promise<{ status: string; error?: string }>
+  listExtensions: () => Promise<InstalledExtension[]>
+  scanVscodeExtensions: () => Promise<LocalVscodeExtensionInfo[]>
+  importVsixDialog: () => Promise<{ canceled: boolean; extension?: InstalledExtension; error?: string }>
+  importExtensionFolderDialog: () => Promise<{
+    canceled: boolean
+    extension?: InstalledExtension
+    error?: string
+  }>
+  importVscodeFolder: (
+    folderPath: string
+  ) => Promise<{ extension?: InstalledExtension; error?: string }>
+  toggleExtension: (id: string, enabled: boolean) => Promise<boolean>
+  deleteExtension: (id: string) => Promise<boolean>
+  createCustomExtension: (input: {
+    name: string
+    description: string
+    kind: CustomExtensionKind
+    payload: string
+  }) => Promise<InstalledExtension>
 }
 
 declare global {

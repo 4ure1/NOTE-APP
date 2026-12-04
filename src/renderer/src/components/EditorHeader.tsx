@@ -12,6 +12,7 @@ import {
   ClockIcon,
   CodeIcon,
   ColumnsIcon,
+  BookOpenIcon,
   ChevronRight,
   ChevronDown,
   ShareIcon
@@ -35,6 +36,9 @@ interface EditorHeaderProps {
   editorMode?: 'preview' | 'live' | 'edit'
   onToggleEditorMode?: () => void
   onChangeEditorMode?: (mode: 'preview' | 'live' | 'edit') => void
+  /** Mode lecture : aperçu seul, non modifiable (Ctrl+Maj+M). */
+  readerMode?: boolean
+  onToggleReaderMode?: () => void
   /** Colonne du tableau où se trouve la note ; null : note non suivie. */
   workflowStatus?: string | null
   workflowColumns?: WorkflowColumn[]
@@ -80,6 +84,8 @@ export default function EditorHeader({
   editorMode = 'preview',
   onToggleEditorMode,
   onChangeEditorMode,
+  readerMode = false,
+  onToggleReaderMode,
   workflowStatus,
   workflowColumns,
   onStatusChange,
@@ -317,7 +323,7 @@ export default function EditorHeader({
           {onChangeEditorMode ? (
             <div className="eh-seg" role="group" aria-label="Disposition">
               <button
-                aria-pressed={editorMode === 'edit'}
+                aria-pressed={!readerMode && editorMode === 'edit'}
                 onClick={() => onChangeEditorMode('edit')}
                 title="Code seul"
               >
@@ -325,7 +331,7 @@ export default function EditorHeader({
                 Code
               </button>
               <button
-                aria-pressed={editorMode === 'live'}
+                aria-pressed={!readerMode && editorMode === 'live'}
                 onClick={() => onChangeEditorMode('live')}
                 title="Côte à côte : code à gauche, aperçu à droite"
               >
@@ -333,13 +339,23 @@ export default function EditorHeader({
                 Côte à côte
               </button>
               <button
-                aria-pressed={editorMode === 'preview'}
+                aria-pressed={!readerMode && editorMode === 'preview'}
                 onClick={() => onChangeEditorMode('preview')}
                 title="Aperçu seul, éditable"
               >
                 <EyeIcon size={14} />
                 Aperçu
               </button>
+              {onToggleReaderMode && (
+                <button
+                  aria-pressed={readerMode}
+                  onClick={onToggleReaderMode}
+                  title="Lecture : aperçu seul, non modifiable (Ctrl+Maj+M)"
+                >
+                  <BookOpenIcon size={14} />
+                  Lecture
+                </button>
+              )}
             </div>
           ) : onToggleEditorMode ? (
             <button

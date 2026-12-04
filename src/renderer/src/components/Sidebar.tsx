@@ -18,6 +18,7 @@ import {
   DraftsIcon,
   PinIcon,
   SettingsIcon,
+  PuzzleIcon,
   HelpCircleIcon,
   SidebarToggleIcon,
   FolderPlusIcon,
@@ -61,6 +62,7 @@ interface SidebarProps {
   onEmptyTrash?: () => void
   
   onOpenSettings?: () => void
+  onOpenExtensions?: () => void
   onOpenSearch?: () => void
   onToggleSidebar?: () => void
   
@@ -93,6 +95,7 @@ export default function Sidebar({
   draftsCount = 0,
   onEmptyTrash,
   onOpenSettings,
+  onOpenExtensions,
   onOpenSearch,
   onToggleSidebar,
   width = 260,
@@ -412,7 +415,8 @@ export default function Sidebar({
               setDraggingPath(node.relativePath)
               e.dataTransfer.setData('text/plain', node.relativePath)
               e.dataTransfer.setData('application/x-note-path', node.relativePath)
-              e.dataTransfer.effectAllowed = 'move'
+              // Déplacer dans l'arbre, ou ouvrir par dépôt sur l'éditeur (« copier ») : sinon ce dépôt est refusé
+              e.dataTransfer.effectAllowed = 'copyMove'
             }}
             onDragEnd={() => {
               setDraggingPath(null)
@@ -488,15 +492,13 @@ export default function Sidebar({
             onContextMenu={(e) => {
               e.preventDefault()
               e.stopPropagation()
+              // Le menu agit sur l'élément cliqué : il ne l'ouvre pas (avant, la note s'ouvrait en plus)
               setContextMenu({
                 x: e.clientX,
                 y: e.clientY,
                 itemPath: node.relativePath,
                 isFolder
               })
-              if (!isFolder) {
-                onSelectFiles([node.relativePath])
-              }
             }}
             style={{
               display: 'flex',
@@ -506,10 +508,13 @@ export default function Sidebar({
               paddingTop: '5px',
               paddingBottom: '5px',
               // Couleurs, survol et sélection : .tree-row (main.css) ; seul le dépôt en cours reste ici
+              // Élément visé par le menu du clic droit : repéré sans être ouvert
               backgroundColor:
                 isFolder && dragOverFolder === node.relativePath
                   ? 'color-mix(in srgb, var(--accent-color) 15%, transparent)'
-                  : undefined,
+                  : contextMenu?.itemPath === node.relativePath
+                    ? 'var(--element-bg-hover)'
+                    : undefined,
               borderColor:
                 isFolder && dragOverFolder === node.relativePath
                   ? 'var(--accent-color)'
@@ -1059,6 +1064,16 @@ export default function Sidebar({
           )}
           {deletedCount > 0 && <span className="sb-count">{deletedCount}</span>}
         </div>
+        {onOpenExtensions && (
+          <button
+            className="sb-row"
+            onClick={onOpenExtensions}
+            title="Suggestions en ligne et extensions VS Code"
+          >
+            <PuzzleIcon size={16} />
+            <span className="sb-label">Extensions</span>
+          </button>
+        )}
         <button className="sb-row" onClick={onOpenSettings}>
           <SettingsIcon size={16} />
           <span className="sb-label">Paramètres</span>

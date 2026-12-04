@@ -348,3 +348,46 @@ describe('installTableTools : listes', () => {
     menu.remove()
   })
 })
+
+describe('installTableTools : boutons + / − du bord', () => {
+  // happy-dom ne calcule pas la mise en page : le tableau reçoit une taille
+  const sizeTable = (): void => {
+    const table = document.querySelector('table')!
+    table.getBoundingClientRect = (): DOMRect =>
+      ({ left: 0, top: 0, right: 300, bottom: 90, width: 300, height: 90, x: 0, y: 0 }) as DOMRect
+  }
+  const move = (target: EventTarget, x: number, y: number): void => {
+    target.dispatchEvent(
+      new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, buttons: 0 })
+    )
+  }
+  const edgeButtons = (): HTMLButtonElement[] =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('.nf-tt-edge-btn'))
+
+  it('restent affichés entre le tableau et eux, disparaissent plus loin', () => {
+    sizeTable()
+    move(cell('3'), 290, 40)
+    expect(edgeButtons()).toHaveLength(4)
+    // Dans l'espace de 4 px avant les boutons : rien ne disparaît
+    move(document.body, 302, 40)
+    expect(edgeButtons()).toHaveLength(4)
+    move(document.body, 600, 400)
+    expect(edgeButtons()).toHaveLength(0)
+  })
+
+  it('+ ajoute une colonne et − retire la dernière ligne, annulables et enregistrés', () => {
+    sizeTable()
+    move(cell('3'), 290, 40)
+    const addCol = edgeButtons().find((b) => b.title === 'Ajouter une colonne à droite')!
+    addCol.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    expect(texts()[0]).toHaveLength(4)
+    expect(beforeChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledTimes(1)
+
+    const delRow = edgeButtons().find((b) => b.title === 'Supprimer la dernière ligne')!
+    delRow.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    expect(texts()).toHaveLength(2)
+    expect(beforeChange).toHaveBeenCalledTimes(2)
+    expect(onChange).toHaveBeenCalledTimes(2)
+  })
+})

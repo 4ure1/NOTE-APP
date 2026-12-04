@@ -1,9 +1,32 @@
 import * as monaco from 'monaco-editor'
+import type { InstalledExtension } from '../../../shared/vscodeExtensions'
 import { Snippet } from '../types/snippets'
 import { getSnippetBodyText } from './snippetEngine'
 import { resolveNotesThemeVariable } from './notesTheme'
 import { generateDynamicSnippets } from './dynamicSnippets'
 import { noteIconSnippets } from './noteIcons'
+import { notifyApiError } from './apiError'
+
+// Erreur de la suggestion en ligne (non connecté, jeton refusé…) : affichée une fois, pas à chaque frappe
+let lastInlineError = ''
+let lastInlineErrorAt = 0
+// Diagnostic : les 5 premiers événements de chaque sorte, dans la console (visibles dans le terminal
+// de développement) — pour savoir où la suggestion se perd sans noyer la console
+const traced = new Map<string, number>()
+function traceInline(what: string, detail = ''): void {
+  const n = traced.get(what) || 0
+  if (n >= 5) return
+  traced.set(what, n + 1)
+  console.warn('[Suggestion]', what + detail)
+}
+
+function reportInlineError(message: string): void {
+  const now = Date.now()
+  if (message === lastInlineError && now - lastInlineErrorAt < 5 * 60_000) return
+  lastInlineError = message
+  lastInlineErrorAt = now
+  notifyApiError('Suggestion en ligne', message)
+}
 
 // Liste exhaustive des balises HTML5 avec snippets d'expansion intelligents
 const HTML_TAGS: Array<{ tag: string; desc: string; snippet?: string; void?: boolean }> = [
@@ -332,18 +355,36 @@ export function registerInlineCopilot(
   copilotModelRef: { current: string }
 ): () => void {
   const disposables: monaco.IDisposable[] = []
-  let lastDebounceTimer: any = null
+  let lastDebounceTimer: ReturnType<typeof setTimeout> | undefined = undefined
+  let pendingResolve: (() => void) | null = null
 
   const provider: monaco.languages.InlineCompletionsProvider = {
     provideInlineCompletions: async (model, position, _context, token) => {
       if (!isCopilotEnabledRef.current) {
+        traceInline('désactivée (bouton Suggestions de la barre ou interrupteur des Extensions)')
         return { items: [] }
       }
 
-      // Attendre un temps de pause dans la frappe (debounce)
-      await new Promise((resolve) => {
+      // Attendre un temps de pause dans la frappe (debounce) sans laisser de promesse pendante
+      await new Promise<void>((resolve) => {
         clearTimeout(lastDebounceTimer)
-        lastDebounceTimer = setTimeout(resolve, 650)
+        if (pendingResolve) {
+          pendingResolve()
+          pendingResolve = null
+        }
+        let settled = false
+        const finish = (): void => {
+          if (settled) return
+          settled = true
+          if (pendingResolve === finish) pendingResolve = null
+          resolve()
+        }
+        pendingResolve = finish
+        lastDebounceTimer = setTimeout(finish, 260)
+        token.onCancellationRequested(() => {
+          clearTimeout(lastDebounceTimer)
+          finish()
+        })
       })
 
       if (token.isCancellationRequested) {
@@ -352,20 +393,47 @@ export function registerInlineCopilot(
 
       const offset = model.getOffsetAt(position)
       const fullText = model.getValue()
-      // Récupérer le contexte récent (~1200 caractères avant le curseur)
-      const textBefore = fullText.substring(Math.max(0, offset - 1200), offset)
+      const prefix = fullText.substring(Math.max(0, offset - 1800), offset)
+      const suffix = fullText.substring(offset, Math.min(fullText.length, offset + 600))
 
-      if (textBefore.trim().length < 15) {
+      if (prefix.trim().length < 2) {
         return { items: [] }
       }
 
       try {
-        if (window.api?.aiOllamaInlineComplete) {
-          const res = await window.api.aiOllamaInlineComplete(textBefore, copilotModelRef.current)
+        if (window.api?.aiInlineComplete) {
+          const res = await window.api.aiInlineComplete({
+            prefix,
+            suffix,
+            language: model.getLanguageId()
+          })
+          if (res && res.error && !token.isCancellationRequested) reportInlineError(res.error)
+          if (res && res.text) traceInline('suggestion reçue', ` : ${res.text.slice(0, 40)}`)
+          else if (token.isCancellationRequested) traceInline('demande annulée (frappe continue)')
+          else traceInline('réponse vide')
           if (!res || !res.text || token.isCancellationRequested) {
             return { items: [] }
           }
 
+          return {
+            items: [
+              {
+                insertText: res.text,
+                range: new monaco.Range(
+                  position.lineNumber,
+                  position.column,
+                  position.lineNumber,
+                  position.column
+                )
+              }
+            ]
+          }
+        }
+        if (window.api?.aiOllamaInlineComplete && prefix.trim().length >= 15) {
+          const res = await window.api.aiOllamaInlineComplete(prefix, copilotModelRef.current)
+          if (!res || !res.text || token.isCancellationRequested) {
+            return { items: [] }
+          }
           return {
             items: [
               {
@@ -389,11 +457,68 @@ export function registerInlineCopilot(
     disposeInlineCompletions: () => {}
   }
 
-  disposables.push(monaco.languages.registerInlineCompletionsProvider('html', provider))
-  disposables.push(monaco.languages.registerInlineCompletionsProvider('markdown', provider))
+  for (const lang of ['html', 'markdown', 'javascript', 'typescript', 'css', 'json', 'python']) {
+    disposables.push(monaco.languages.registerInlineCompletionsProvider(lang, provider))
+  }
 
   return () => {
     clearTimeout(lastDebounceTimer)
+    disposables.forEach((d) => d.dispose())
+  }
+}
+
+export function registerVscodeExtensionContributions(extensions: InstalledExtension[]): () => void {
+  const disposables: monaco.IDisposable[] = []
+  const enabledExts = extensions.filter((e) => e.enabled)
+
+  for (const ext of enabledExts) {
+    for (const theme of ext.themes) {
+      try {
+        monaco.editor.defineTheme(theme.id, {
+          base: theme.base,
+          inherit: theme.inherit,
+          rules: theme.rules,
+          colors: theme.colors
+        })
+      } catch (err) {
+        console.warn('[Extensions] Thème invalide :', theme.label, err)
+      }
+    }
+
+    if (ext.snippets.length > 0) {
+      const langs = ['html', 'markdown', 'javascript', 'typescript', 'css', 'json', 'python']
+      for (const lang of langs) {
+        const matching = ext.snippets.filter(
+          (s) => !s.scope || s.scope.toLowerCase().includes(lang)
+        )
+        if (matching.length === 0) continue
+        const disp = monaco.languages.registerCompletionItemProvider(lang, {
+          provideCompletionItems: (model, position) => {
+            const word = model.getWordUntilPosition(position)
+            const range = {
+              startLineNumber: position.lineNumber,
+              endLineNumber: position.lineNumber,
+              startColumn: word.startColumn,
+              endColumn: word.endColumn
+            }
+            return {
+              suggestions: matching.map((s) => ({
+                label: s.prefix,
+                kind: monaco.languages.CompletionItemKind.Snippet,
+                documentation: `${ext.displayName} — ${s.description}`,
+                insertText: s.body,
+                insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+                range
+              }))
+            }
+          }
+        })
+        disposables.push(disp)
+      }
+    }
+  }
+
+  return () => {
     disposables.forEach((d) => d.dispose())
   }
 }

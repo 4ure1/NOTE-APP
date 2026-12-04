@@ -186,6 +186,30 @@ describe('messages app → aperçu', () => {
       html: '<figure/>',
       editId: 'c1'
     })
+    // Contenu du <body> envoyé après une frappe dans le code (une note vide est permise)
+    expect(readAppMessage({ type: 'NF_SYNC_BODY', html: '<p>a</p>', extra: 1 })).toEqual({
+      type: 'NF_SYNC_BODY',
+      html: '<p>a</p>'
+    })
+    expect(readAppMessage({ type: 'NF_SYNC_BODY', html: '' })).toEqual({
+      type: 'NF_SYNC_BODY',
+      html: ''
+    })
+    expect(readAppMessage({ type: 'NF_SYNC_BODY', html: 3 })).toBeNull()
+    // Suggestion en ligne dans l'aperçu
+    expect(
+      readPreviewMessage({ type: 'NF_INLINE_REQUEST', id: 'g1', prefix: 'Les', suffix: '', x: 1 })
+    ).toEqual({ type: 'NF_INLINE_REQUEST', id: 'g1', prefix: 'Les', suffix: '' })
+    const request = { type: 'NF_INLINE_REQUEST', id: 'g1', prefix: 'a', suffix: '' }
+    expect(readPreviewMessage({ ...request, id: '' })).toBeNull()
+    expect(readPreviewMessage({ ...request, prefix: 'a'.repeat(5000) })).toBeNull()
+    expect(readAppMessage({ type: 'NF_INLINE_SUGGEST', id: 'g1', text: ' le nord' })).toEqual({
+      type: 'NF_INLINE_SUGGEST',
+      id: 'g1',
+      text: ' le nord'
+    })
+    expect(readAppMessage({ type: 'NF_INLINE_SUGGEST', id: 'g1', text: 5 })).toBeNull()
+    expect(readAppMessage({ type: 'NF_OPEN_FIND', x: 1 })).toEqual({ type: 'NF_OPEN_FIND' })
   })
 
   it('autonome : sa source s’exécute seule (injectée dans l’iframe)', () => {

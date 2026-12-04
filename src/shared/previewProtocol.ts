@@ -23,7 +23,11 @@ export type PreviewMessage =
   | { type: 'NF_SAVE_SHAPE'; shape: Record<string, unknown> }
   | { type: 'NF_CODE_HIGHLIGHT'; blocks: unknown[] }
   | { type: 'NF_RENDER_MATH'; id: string; tex: string; display: boolean }
-  | { type: 'NF_OPEN_CHART'; rawData?: string; chartSpec?: string; editId?: string }
+  | { type: 'NF_OPEN_CHART'; rawData?: string; tableHtml?: string; chartSpec?: string; editId?: string }
+  | { type: 'NF_RESIZE_CHART'; chartSpec: string; editId: string; width: number; height: number }
+  | { type: 'NF_UPDATE_CHART'; chartSpec: string; editId: string }
+  /** Suggestion en ligne : texte avant et après le curseur (src/shared/previewSuggest.ts). */
+  | { type: 'NF_INLINE_REQUEST'; id: string; prefix: string; suffix: string }
 
 export type PreviewMessageType = PreviewMessage['type']
 
@@ -42,7 +46,10 @@ export const PREVIEW_MESSAGE_TYPES: readonly PreviewMessageType[] = [
   'NF_SAVE_SHAPE',
   'NF_CODE_HIGHLIGHT',
   'NF_RENDER_MATH',
-  'NF_OPEN_CHART'
+  'NF_OPEN_CHART',
+  'NF_RESIZE_CHART',
+  'NF_UPDATE_CHART',
+  'NF_INLINE_REQUEST'
 ]
 
 const MAX_HREF = 8192
@@ -160,17 +167,50 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
     }
     case 'NF_OPEN_CHART': {
       const rawData = field(data, 'rawData')
+      const tableHtml = field(data, 'tableHtml')
       const chartSpec = field(data, 'chartSpec')
       const editId = field(data, 'editId')
       if (rawData !== undefined && !isText(rawData, 50000)) return null
+      if (tableHtml !== undefined && !isText(tableHtml, 200000)) return null
       if (chartSpec !== undefined && !isText(chartSpec, 50000)) return null
       if (editId !== undefined && !isText(editId, 100)) return null
       return {
         type,
         ...(rawData !== undefined ? { rawData } : {}),
+        ...(tableHtml !== undefined ? { tableHtml } : {}),
         ...(chartSpec !== undefined ? { chartSpec } : {}),
         ...(editId !== undefined ? { editId } : {})
       }
+    }
+    case 'NF_RESIZE_CHART': {
+      const chartSpec = field(data, 'chartSpec')
+      const editId = field(data, 'editId')
+      const width = field(data, 'width')
+      const height = field(data, 'height')
+      if (
+        !isText(chartSpec, 50000) ||
+        !isText(editId, 100) ||
+        typeof width !== 'number' ||
+        !Number.isFinite(width) ||
+        typeof height !== 'number' ||
+        !Number.isFinite(height)
+      ) {
+        return null
+      }
+      return { type, chartSpec, editId, width, height }
+    }
+    case 'NF_UPDATE_CHART': {
+      const chartSpec = field(data, 'chartSpec')
+      const editId = field(data, 'editId')
+      if (!isText(chartSpec, 50000) || !isText(editId, 100)) return null
+      return { type, chartSpec, editId }
+    }
+    case 'NF_INLINE_REQUEST': {
+      const id = field(data, 'id')
+      const prefix = field(data, 'prefix')
+      const suffix = field(data, 'suffix')
+      if (!isText(id, 100) || !id || !isText(prefix, 4000) || !isText(suffix, 2000)) return null
+      return { type, id, prefix, suffix }
     }
     default:
       return null
@@ -209,6 +249,12 @@ export type AppMessage =
   | { type: 'NF_OPEN_MATH' }
   | { type: 'NF_MATH_SVG'; id: string; svg: string }
   | { type: 'NF_INSERT_CHART'; html: string; editId?: string }
+  /** Nouveau contenu du <body> après une frappe dans le code : mis à jour sur place, sans recharger. */
+  | { type: 'NF_SYNC_BODY'; html: string }
+  /** Réponse à NF_INLINE_REQUEST : la suite proposée. */
+  | { type: 'NF_INLINE_SUGGEST'; id: string; text: string }
+  /** Ctrl+F tapé hors de l'aperçu (plein écran sans focus, aperçu seul) : ouvrir sa recherche. */
+  | { type: 'NF_OPEN_FIND' }
 
 /**
  * Côté aperçu : message de l'app relu, ou null. Fonction autonome (aucun import, aucune constante
@@ -295,6 +341,7 @@ export function readAppMessage(data: unknown): AppMessage | null {
     return Array.isArray(blocks) ? { type, blocks } : null
   }
   if (type === 'NF_OPEN_MATH') return { type }
+  if (type === 'NF_OPEN_FIND') return { type }
   if (type === 'NF_MATH_SVG') {
     const id = get('id')
     const svg = get('svg')
@@ -308,6 +355,19 @@ export function readAppMessage(data: unknown): AppMessage | null {
     if (typeof html !== 'string' || !html || html.length > 500000) return null
     if (editId !== undefined && (typeof editId !== 'string' || editId.length > 100)) return null
     return { type, html, ...(editId !== undefined ? { editId } : {}) }
+  }
+  if (type === 'NF_SYNC_BODY') {
+    const html = get('html')
+    // Une note entière (images en data: comprises) : même plafond que le texte d'une note lue
+    if (typeof html !== 'string' || html.length > 50000000) return null
+    return { type, html }
+  }
+  if (type === 'NF_INLINE_SUGGEST') {
+    const id = get('id')
+    const text = get('text')
+    if (typeof id !== 'string' || !id || id.length > 100) return null
+    if (typeof text !== 'string' || text.length > 4000) return null
+    return { type, id, text }
   }
   return null
 }

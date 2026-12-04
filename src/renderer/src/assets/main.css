@@ -532,25 +532,31 @@ kbd {
 .sb-body, .st-nav, .st-scroll, .wf-cards, .wf-board { scrollbar-color: transparent transparent !important; }
 .sb-body:hover, .st-nav:hover, .st-scroll:hover, .wf-cards:hover, .wf-board:hover { scrollbar-color: rgba(255, 255, 255, 0.18) transparent !important; }
 
-/* ---------- Barre du haut, fenêtre sans cadre (TitleBar.tsx) ---------- */
-/* Cachée au-dessus de l'écran ; glisse par-dessus l'app quand la souris touche le bord haut */
-.app-titlebar-trigger { position: fixed; top: 0; left: 0; right: 0; height: 6px; z-index: 2147483000; }
-.app-titlebar { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483001; display: flex; align-items: center; gap: 10px; height: 34px; padding-left: 12px; background: var(--app-bg); border-bottom: 1px solid var(--border-color); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); color: var(--text-muted); font-size: var(--fs-xs); white-space: nowrap; user-select: none; -webkit-app-region: drag; transform: translateY(-100%); transition: transform 0.16s ease; }
-/* Cachée : ni visible ni zone de déplacement, sinon elle avalerait les clics en haut de la fenêtre */
-.app-titlebar:not(.visible) { visibility: hidden; -webkit-app-region: no-drag; transition: transform 0.16s ease, visibility 0s linear 0.16s; }
-.app-titlebar.visible { transform: translateY(0); visibility: visible; }
-/* Fenêtre réduite : barre toujours là, l'app commence sous elle */
-html.nf-titlebar-pinned .app-titlebar { box-shadow: none; }
-html.nf-titlebar-pinned #root > div { height: calc(100vh - 34px) !important; margin-top: 34px; }
-@media (prefers-reduced-motion: reduce) { .app-titlebar { transition: none; } }
-.app-titlebar-name { font-weight: 600; letter-spacing: 0.04em; color: var(--text-secondary); }
-.app-titlebar-note { overflow: hidden; text-overflow: ellipsis; }
-.app-titlebar-test { padding: 1px 6px; border-radius: 4px; background: var(--danger-bg-hover); color: var(--danger-color); font-weight: 600; }
-.app-titlebar-grow { flex: 1; }
-.app-titlebar-controls { display: flex; align-self: stretch; -webkit-app-region: no-drag; }
-.app-titlebar-controls button { display: grid; place-items: center; width: 46px; border: none; background: transparent; color: var(--text-secondary); cursor: default; }
-.app-titlebar-controls button:hover { background: var(--element-bg-hover); color: var(--text-strong); }
-.app-titlebar-controls button.close:hover { background: #c42b1c; color: #ffffff; }
+/* ---------- Boutons de la fenêtre sans cadre (TitleBar.tsx) ---------- */
+/* Boutons fixés en haut à droite, sur la rangée des en-têtes ; la rangée qui touche le bord leur laisse la place */
+.wc-fixed { position: fixed; top: 0; right: 0; z-index: 2147483000; display: flex; align-items: center; gap: 6px; height: 36px; -webkit-app-region: no-drag; }
+.wc-safe-right { padding-right: 140px !important; }
+html.wc-test-on .wc-safe-right { padding-right: 222px !important; }
+.wc-safe-left { padding-left: 44px !important; }
+.wc-show-sidebar { position: fixed; top: 5px; left: 8px; z-index: 2147483000; display: grid; place-items: center; width: 28px; height: 26px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; -webkit-app-region: no-drag; }
+.wc-show-sidebar:hover { background: var(--element-bg-hover); color: var(--text-strong); }
+/* On déplace la fenêtre par le vide des en-têtes (double-clic : agrandir) ; tout ce qui s'y clique en est exclu */
+.eh-bar, .sb-head, .sbs-strip, .ai-tabs, .wf-head { -webkit-app-region: drag; }
+.eh-bar :is(button, input, select, a, [role="button"], [role="tab"], [tabindex]), .eh-actions,
+.sb-head :is(button, input, select, a, [role="button"]),
+.sbs-strip :is(button, [role="tab"]),
+.ai-tabs :is(button, [role="tab"], a),
+.wf-head :is(button, input, select, label, a),
+.pdf-popover, .pdf-modal { -webkit-app-region: no-drag; }
+.wc-test { padding: 0 6px; border-radius: 4px; background: var(--danger-bg-hover); color: var(--danger-color); font-weight: 600; font-size: var(--fs-xs); line-height: 18px; }
+.wc-buttons { display: flex; align-self: stretch; -webkit-app-region: no-drag; }
+.wc-buttons button { display: grid; place-items: center; width: 44px; height: 100%; padding: 0; border: none; border-radius: 0; background: transparent; color: var(--text-muted); opacity: 0.75; cursor: default; transition: background 0.12s, color 0.12s, opacity 0.12s; }
+.wc-buttons button:hover { opacity: 1; background: var(--element-bg-hover); color: var(--text-strong); }
+.wc-buttons button.close:hover { background: #c42b1c; color: #ffffff; }
+.wc-buttons button:focus-visible { opacity: 1; outline: 2px solid var(--accent-color); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .wc-buttons button { transition: none; } }
+/* Menus et fenêtres qui passent sur la barre du haut : cliquables (sinon la zone de déplacement les avale) */
+[role="menu"], [role="dialog"], [role="listbox"], [role="tooltip"] { -webkit-app-region: no-drag; }
 
 /* Raccourci en conflit avec un autre (SettingsModal.tsx) */
 .st-conflict { font-size: var(--fs-xs); color: var(--danger-color); white-space: nowrap; }
@@ -719,3 +725,18 @@ html.nf-titlebar-pinned #root > div { height: calc(100vh - 34px) !important; mar
   font-size: 14px;
   cursor: progress;
 }
+
+/* Recherche dans un PDF (PdfViewer.tsx) : posée en haut à droite des pages */
+.pv-find { position: absolute; top: 8px; right: 18px; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); color: var(--text-muted); }
+.pv-find input { width: 200px; padding: 4px 2px; border: none; outline: none; background: transparent; color: var(--text-strong); font: inherit; font-size: var(--fs-sm); }
+.pv-find-count { min-width: 52px; text-align: right; font-size: var(--fs-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* Glisser-déposer sur la zone principale (App.tsx) : repère seulement, le dépôt est capté par la fenêtre */
+html.nf-dragging iframe, html.nf-dragging webview, html.nf-dragging .monaco-editor { pointer-events: none !important; }
+html.nf-dragging [data-own-drop] :is(iframe, webview) { pointer-events: auto !important; }
+.nf-drop { position: absolute; inset: 0; z-index: 5000; display: flex; gap: 8px; padding: 10px; pointer-events: none; background: color-mix(in srgb, var(--app-bg) 55%, transparent); }
+.nf-drop-zone { display: grid; place-items: center; border: 2px dashed var(--border-strong); border-radius: 12px; color: var(--text-muted); font-size: var(--fs-md); font-weight: 600; transition: background 0.12s, border-color 0.12s; }
+.nf-drop-zone.here { flex: 1; }
+.nf-drop-zone.side { flex: 2; }
+.nf-drop-zone.on { border-color: var(--accent-color); background: var(--element-active); color: var(--text-strong); }
+.sbs-tabs::-webkit-scrollbar { display: none; }

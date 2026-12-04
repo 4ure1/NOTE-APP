@@ -80,6 +80,19 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
     remote: true
   },
   { id: 'send-to-ai', label: 'Envoyer la note à l’assistant', group: 'Assistant', remote: true },
+  {
+    id: 'toggle-reader',
+    label: 'Mode lecture (aperçu seul, non modifiable)',
+    group: 'Affichage',
+    remote: true
+  },
+  { id: 'side-next', label: 'Côte à côte : onglet suivant', group: 'Navigation', remote: true },
+  {
+    id: 'side-prev',
+    label: 'Côte à côte : onglet précédent',
+    group: 'Navigation',
+    remote: true
+  },
   { id: 'zoom-in', label: 'Zoom avant', group: 'Affichage', remote: true },
   { id: 'zoom-out', label: 'Zoom arrière', group: 'Affichage', remote: true },
   { id: 'zoom-reset', label: 'Zoom à 100 %', group: 'Affichage', remote: true },
@@ -128,7 +141,10 @@ export const DEFAULT_SHORTCUTS: ShortcutMapping[] = [
   combo('25', 'zoom-out', '-', { ctrl: true }),
   combo('26', 'zoom-reset', '0', { ctrl: true }),
   combo('27', 'toggle-insert-bar', 'a', { ctrl: true, shift: true }),
-  combo('28', 'open-math-palette', 'g', { ctrl: true })
+  combo('28', 'open-math-palette', 'g', { ctrl: true }),
+  combo('29', 'toggle-reader', 'm', { ctrl: true, shift: true }),
+  combo('30', 'side-next', 'Tab', { ctrl: true }),
+  combo('31', 'side-prev', 'Tab', { ctrl: true, shift: true })
 ]
 
 const ACTION_IDS = new Set(SHORTCUT_ACTIONS.map((a) => a.id))

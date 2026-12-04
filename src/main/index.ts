@@ -22,6 +22,23 @@ import {
   callOllamaChat,
   callOllamaInlineCompletion
 } from './aiTools'
+import { generateInlineCompletion } from './aiInlineService'
+import { copilotLsp } from './copilotLspService'
+import {
+  createCustomExtension,
+  deleteInstalledExtension,
+  importExtensionFolder,
+  importVsixFile,
+  listInstalledExtensions,
+  scanLocalVscodeExtensions,
+  toggleInstalledExtension,
+  type CreateCustomExtensionInput
+} from './extensionsService'
+import {
+  DEFAULT_INLINE_AI_CONFIG,
+  type InlineAiConfig,
+  type InlineCompletionRequest
+} from '../shared/vscodeExtensions'
 import { saveSnapshot, ensureSnapshot, getHistory, getVersionContent } from './versionHistory'
 import { prepareRenameOrMove, applyRenameOrMove, undoRenameOrMove } from './linkRefactorService'
 import { RenameOperationPlan } from '../shared/linkUpdater'
@@ -1289,8 +1306,8 @@ function createWindow(): void {
     height: 800,
     show: false,
     autoHideMenuBar: true,
-    // Sans cadre : la barre du haut et ses boutons sont dessinés par l'app (TitleBar.tsx), cachée
-    // tant que la souris ne touche pas le bord haut
+    // Sans cadre : réduire, agrandir et fermer sont dessinés par l'app (TitleBar.tsx), en haut de la
+    // barre latérale (ou en pastille quand elle est masquée)
     frame: false,
     backgroundColor: '#19191a',
     webPreferences: {
@@ -2316,7 +2333,10 @@ ipcMain.handle('read-note', (_event, relativePath: string) => {
 ipcMain.handle('peek-note', (_event, relativePath: string) => {
   try {
     const filePath = notePath(relativePath)
-    if (!/\.html?$/i.test(filePath)) return { success: false, error: 'Seules les notes HTML ont des blocs.' }
+    // Notes HTML (blocs de la barre d'insertion, côte à côte) et Markdown (côte à côte)
+    if (!/\.(html?|md|markdown)$/i.test(filePath)) {
+      return { success: false, error: 'Seules les notes HTML et Markdown peuvent être lues ici.' }
+    }
     return { success: true, content: fs.readFileSync(filePath, 'utf-8') }
   } catch (err) {
     console.error('[Barre d’insertion] Note illisible', err)
@@ -2649,6 +2669,111 @@ ipcMain.handle('save-config', (_event, config: Record<string, any>) => {
   ensureDir(NOTES_DIR)
   mergeConfig(CONFIG_FILE, config)
   return true
+})
+
+const EXTENSIONS_DIR = join(app.getPath('userData'), 'extensions')
+
+function readInlineAiConfig(): InlineAiConfig {
+  const cfg = readConfig(CONFIG_FILE)
+  const raw = (cfg.inlineAi && typeof cfg.inlineAi === 'object' ? cfg.inlineAi : {}) as Partial<InlineAiConfig>
+  return { ...DEFAULT_INLINE_AI_CONFIG, ...raw }
+}
+
+ipcMain.handle('get-inline-ai-config', (): InlineAiConfig => readInlineAiConfig())
+
+ipcMain.handle('save-inline-ai-config', (_event, patch: Partial<InlineAiConfig>): InlineAiConfig => {
+  ensureDir(NOTES_DIR)
+  const next = { ...readInlineAiConfig(), ...(patch || {}) }
+  mergeConfig(CONFIG_FILE, { inlineAi: next })
+  return next
+})
+
+ipcMain.handle('ai-inline-complete', async (_event, req: InlineCompletionRequest) => {
+  return generateInlineCompletion(req, readInlineAiConfig())
+})
+
+ipcMain.handle('copilot-lsp-status', () => copilotLsp.checkStatus())
+ipcMain.handle('copilot-lsp-signin', async () => {
+  const res = await copilotLsp.signIn()
+  if (res.verificationUri && /^https:\/\/github\.com\//i.test(res.verificationUri)) {
+    void shell.openExternal(res.verificationUri)
+  }
+  return res
+})
+ipcMain.handle('copilot-lsp-confirm', (_event, userCode: string) =>
+  copilotLsp.confirmSignIn(String(userCode || ''))
+)
+ipcMain.handle('copilot-lsp-signout', () => copilotLsp.signOut())
+
+ipcMain.handle('list-extensions', () => listInstalledExtensions(EXTENSIONS_DIR))
+ipcMain.handle('scan-vscode-extensions', () => scanLocalVscodeExtensions())
+
+ipcMain.handle('import-vsix-dialog', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  const res = win
+    ? await dialog.showOpenDialog(win, {
+        title: 'Importer une extension VS Code (.vsix)',
+        properties: ['openFile'],
+        filters: [{ name: 'Extension VS Code', extensions: ['vsix'] }]
+      })
+    : await dialog.showOpenDialog({
+        title: 'Importer une extension VS Code (.vsix)',
+        properties: ['openFile'],
+        filters: [{ name: 'Extension VS Code', extensions: ['vsix'] }]
+      })
+  if (res.canceled || !res.filePaths[0]) return { canceled: true }
+  try {
+    const ext = importVsixFile(res.filePaths[0], EXTENSIONS_DIR)
+    return { canceled: false, extension: ext }
+  } catch (err) {
+    return { canceled: false, error: err instanceof Error ? err.message : String(err) }
+  }
+})
+
+ipcMain.handle('import-extension-folder-dialog', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  const res = win
+    ? await dialog.showOpenDialog(win, {
+        title: 'Importer un dossier d’extension VS Code',
+        properties: ['openDirectory']
+      })
+    : await dialog.showOpenDialog({
+        title: 'Importer un dossier d’extension VS Code',
+        properties: ['openDirectory']
+      })
+  if (res.canceled || !res.filePaths[0]) return { canceled: true }
+  try {
+    const ext = importExtensionFolder(res.filePaths[0], EXTENSIONS_DIR, 'vscode-local')
+    return { canceled: false, extension: ext }
+  } catch (err) {
+    return { canceled: false, error: err instanceof Error ? err.message : String(err) }
+  }
+})
+
+ipcMain.handle('import-vscode-folder', (_event, folderPath: string) => {
+  const vscodeRoot = path.resolve(join(os.homedir(), '.vscode', 'extensions'))
+  const resolved = path.resolve(String(folderPath || ''))
+  if (!resolved.startsWith(vscodeRoot + path.sep)) {
+    return { error: 'Dossier hors de ~/.vscode/extensions refusé.' }
+  }
+  try {
+    const ext = importExtensionFolder(resolved, EXTENSIONS_DIR, 'vscode-local')
+    return { extension: ext }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) }
+  }
+})
+
+ipcMain.handle('toggle-extension', (_event, id: string, enabled: boolean) => {
+  return toggleInstalledExtension(id, enabled, EXTENSIONS_DIR)
+})
+
+ipcMain.handle('delete-extension', (_event, id: string) => {
+  return deleteInstalledExtension(id, EXTENSIONS_DIR)
+})
+
+ipcMain.handle('create-custom-extension', (_event, input: CreateCustomExtensionInput) => {
+  return createCustomExtension(input, EXTENSIONS_DIR)
 })
 
 // Snippets (Obsidian style)

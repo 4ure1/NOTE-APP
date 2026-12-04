@@ -31,6 +31,9 @@ export interface ChartSpec {
   showValues?: boolean
   showLegend?: boolean
   showRegression?: boolean
+  showMeanPoint?: boolean
+  showMeanLines?: boolean
+  showExtrema?: boolean
   smoothCurve?: boolean
   lineStyle?: ChartLineStyle
   strokeWidth?: number
@@ -68,6 +71,9 @@ export const DEFAULT_CHART_SPEC: NormalizedChartSpec = {
   showValues: true,
   showLegend: true,
   showRegression: true,
+  showMeanPoint: true,
+  showMeanLines: false,
+  showExtrema: false,
   smoothCurve: false,
   lineStyle: 'solid',
   strokeWidth: 2.4,
@@ -136,6 +142,9 @@ export function normalizeChartSpec(spec: Partial<ChartSpec>): NormalizedChartSpe
     showValues: spec.showValues ?? DEFAULT_CHART_SPEC.showValues,
     showLegend: spec.showLegend ?? DEFAULT_CHART_SPEC.showLegend,
     showRegression: spec.showRegression ?? DEFAULT_CHART_SPEC.showRegression,
+    showMeanPoint: spec.showMeanPoint ?? DEFAULT_CHART_SPEC.showMeanPoint,
+    showMeanLines: spec.showMeanLines ?? DEFAULT_CHART_SPEC.showMeanLines,
+    showExtrema: spec.showExtrema ?? DEFAULT_CHART_SPEC.showExtrema,
     smoothCurve: spec.smoothCurve ?? DEFAULT_CHART_SPEC.smoothCurve,
     lineStyle,
     strokeWidth: sanitizePositive(spec.strokeWidth, DEFAULT_CHART_SPEC.strokeWidth, 0.8, 8),
@@ -418,7 +427,7 @@ export function parseMultiSeriesInput(raw: string): MultiSeriesData | null {
   }
 
   if (parsedRows.length === 0 || maxCols < 1) return null
-  if (!headerNames && maxCols < 2) return null
+  if (maxCols < 2) return null
 
   const seriesNames = Array.from({ length: maxCols }, (_, idx) =>
     headerNames && headerNames[idx] ? headerNames[idx] : `Série ${idx + 1}`
@@ -430,31 +439,215 @@ export function parseMultiSeriesInput(raw: string): MultiSeriesData | null {
   return { categories, seriesNames, seriesValues }
 }
 
-export function extractTablesFromHtml(html: string): Array<{ label: string; rawData: string }> {
-  const results: Array<{ label: string; rawData: string }> = []
-  const tableMatches = html.match(/<table[\s\S]*?<\/table>/gi) ?? []
-  tableMatches.forEach((tableHtml, idx) => {
-    const rows = tableHtml.match(/<tr[\s\S]*?<\/tr>/gi) ?? []
-    const lines: string[] = []
-    for (const row of rows) {
-      const cells = row.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) ?? []
-      const textCells = cells.map((cell) =>
-        cell
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/&nbsp;/gi, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-      )
-      if (textCells.length >= 2) {
-        lines.push(textCells.join('; '))
-      } else if (textCells.length === 1 && parseLocaleNumber(textCells[0]) !== null) {
-        lines.push(textCells[0])
+function cleanTableCellHtml(cellHtml: string): string {
+  const withTex = cellHtml.replace(
+    /<mjx-container[^>]*data-nf-tex="([^"]*)"[^>]*>[\s\S]*?<\/mjx-container>/gi,
+    (_m, tex: string) =>
+      tex
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/^\$\$|\$\$$/g, '')
+        .replace(/^\$|\$$/g, '')
+        .trim()
+  )
+  return withTex
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&times;/gi, '×')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function parseTableHtmlToMatrix(tableHtml: string): string[][] {
+  const rows = tableHtml.match(/<tr[\s\S]*?<\/tr>/gi) ?? []
+  const matrix: string[][] = []
+  for (const row of rows) {
+    const cells = row.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) ?? []
+    const textCells = cells.map(cleanTableCellHtml)
+    if (textCells.some((c) => c.length > 0)) {
+      matrix.push(textCells)
+    }
+  }
+  return matrix
+}
+
+export function inferChartSpecFromRows(rawMatrix: string[][]): Partial<ChartSpec> {
+  const rows = rawMatrix.map((r) => r.map((c) => c.trim())).filter((r) => r.some((c) => c.length > 0))
+  if (rows.length === 0) return {}
+
+  // Détecter les tableaux horizontaux (ex: | X | 1 | 2 | 3 | / | Y | 4 | 5 | 6 |) et transposer
+  let matrix = rows
+  if (rows.length >= 2 && rows.length <= 6 && rows[0].length >= 3) {
+    const colCount = Math.max(...rows.map((r) => r.length))
+    const col0NonNumeric = rows.every((r) => parseLocaleNumber(r[0] || '') === null)
+    const restMostlyNumeric = rows.slice(1).every((r) => {
+      const vals = r.slice(1).filter((c) => c.length > 0)
+      return vals.length >= 2 && vals.every((c) => parseLocaleNumber(c) !== null)
+    })
+    if (col0NonNumeric && restMostlyNumeric) {
+      const transposed: string[][] = []
+      for (let c = 0; c < colCount; c += 1) {
+        transposed.push(rows.map((r) => r[c] ?? ''))
+      }
+      matrix = transposed
+    }
+  }
+
+  let headers: string[] | null = null
+  let dataRows = matrix
+  if (
+    matrix.length >= 2 &&
+    matrix[0].some((c) => c.length > 0 && parseLocaleNumber(c) === null) &&
+    matrix.slice(1).some((r) => r.some((c) => parseLocaleNumber(c) !== null))
+  ) {
+    headers = matrix[0]
+    dataRows = matrix.slice(1)
+  }
+
+  const maxCols = Math.max(...dataRows.map((r) => r.length))
+  if (maxCols >= 2) {
+    const twoColRows = dataRows.filter((r) => r.length >= 2)
+    const col0AllNum =
+      twoColRows.length >= 2 && twoColRows.every((r) => parseLocaleNumber(r[0]) !== null)
+    const col1AllNum =
+      twoColRows.length >= 2 && twoColRows.every((r) => parseLocaleNumber(r[1]) !== null)
+
+    if (col0AllNum && col1AllNum && maxCols === 2) {
+      const xLbl = headers?.[0] || 'X'
+      const yLbl = headers?.[1] || 'Y'
+      return {
+        type: 'scatter',
+        xLabel: xLbl,
+        yLabel: yLbl,
+        title: headers ? `${yLbl} en fonction de ${xLbl}` : 'Nuage de points',
+        rawData: twoColRows.map((r) => `${r[0]}; ${r[1]}`).join('\n')
       }
     }
-    if (lines.length > 0) {
+
+    if (maxCols >= 3) {
+      const multiRows = dataRows.filter(
+        (r) => r.length >= 3 && r.slice(1).every((c) => parseLocaleNumber(c) !== null)
+      )
+      if (multiRows.length >= 1) {
+        const allNumCol0 = multiRows.every((r) => parseLocaleNumber(r[0]) !== null)
+        const linesToJoin = headers ? [headers, ...multiRows] : multiRows
+        return {
+          type: allNumCol0 ? 'line' : 'bar',
+          xLabel: headers?.[0] || '',
+          yLabel: '',
+          title: headers ? headers.slice(1).join(' / ') : 'Comparaison',
+          rawData: linesToJoin.map((r) => r.join('; ')).join('\n')
+        }
+      }
+    }
+
+    if (!col0AllNum && col1AllNum) {
+      const xLbl = headers?.[0] || ''
+      const yLbl = headers?.[1] || ''
+      return {
+        type: 'bar',
+        xLabel: xLbl,
+        yLabel: yLbl,
+        title: headers && yLbl ? `${yLbl} par ${xLbl || 'catégorie'}` : 'Distribution',
+        rawData: twoColRows.map((r) => `${r[0]}; ${r[1]}`).join('\n')
+      }
+    }
+  }
+
+  // Cas 1D : liste de valeurs numériques
+  const flatNums: number[] = []
+  for (const r of dataRows) {
+    for (const c of r) {
+      const n = parseLocaleNumber(c)
+      if (n !== null) flatNums.push(n)
+    }
+  }
+  if (flatNums.length > 0) {
+    return {
+      type: flatNums.length >= 6 ? 'hist' : 'bar',
+      xLabel: headers?.[0] || 'Valeur',
+      yLabel: 'Effectif',
+      title: headers?.[0] || 'Distribution',
+      rawData: flatNums.join(', ')
+    }
+  }
+
+  return {
+    rawData: dataRows.map((r) => r.join('; ')).join('\n')
+  }
+}
+
+export function inferChartSpecFromTableHtml(tableHtml: string): Partial<ChartSpec> {
+  return inferChartSpecFromRows(parseTableHtmlToMatrix(tableHtml))
+}
+
+export function inferChartSpecFromRawData(rawData: string): Partial<ChartSpec> {
+  const lines = rawData
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (lines.length === 0) return {}
+
+  const hasMultiColDelim = lines.some((l) => /[;\t|]/.test(l))
+  if (hasMultiColDelim) {
+    const matrix = lines.map((l) => l.split(/[;\t|]/).map((c) => c.trim()))
+    return inferChartSpecFromRows(matrix)
+  }
+
+  // Paires simples séparées par espace sur chaque ligne (ex: "1 2\n2 4\n3 6")
+  const spaceRows = lines.map((l) => l.split(/\s+/).filter(Boolean))
+  if (
+    spaceRows.length >= 2 &&
+    spaceRows.every((r) => r.length === 2 && parseLocaleNumber(r[0]) !== null && parseLocaleNumber(r[1]) !== null)
+  ) {
+    return inferChartSpecFromRows(spaceRows)
+  }
+
+  const parsed = parseRawChartInput(rawData)
+  if (parsed.values.length > 0) {
+    return {
+      type: parsed.values.length >= 6 ? 'hist' : 'bar',
+      xLabel: 'Valeur',
+      yLabel: 'Effectif'
+    }
+  }
+  return {}
+}
+
+export function extractTablesFromHtml(
+  html: string
+): Array<{ label: string; rawData: string; suggested: Partial<ChartSpec> }> {
+  const results: Array<{ label: string; rawData: string; suggested: Partial<ChartSpec> }> = []
+  const tableMatches = html.match(/<table[\s\S]*?<\/table>/gi) ?? []
+  tableMatches.forEach((tableHtml, idx) => {
+    const matrix = parseTableHtmlToMatrix(tableHtml)
+    if (matrix.length === 0) return
+    const suggested = inferChartSpecFromRows(matrix)
+    const rawData =
+      suggested.rawData ||
+      matrix
+        .map((r) => (r.length >= 2 ? r.join('; ') : r[0]))
+        .filter(Boolean)
+        .join('\n')
+    if (rawData) {
+      const kindLabel =
+        suggested.type === 'scatter'
+          ? 'Nuage X,Y'
+          : suggested.type === 'hist'
+            ? 'Histogramme'
+            : suggested.type === 'line'
+              ? 'Courbe'
+              : 'Barres'
       results.push({
-        label: `Tableau #${idx + 1} (${lines.length} lignes)`,
-        rawData: lines.join('\n')
+        label: `Tableau #${idx + 1} · ${kindLabel} (${matrix.length} lignes)`,
+        rawData,
+        suggested: { ...suggested, rawData }
       })
     }
   })
@@ -870,7 +1063,7 @@ function renderLegend(
       return `<rect x="${x0 + 8}" y="${ry - 8}" width="10" height="10" rx="2" fill="${escapeXml(it.color)}" /><text x="${x0 + 24}" y="${ry}" fill="${tc.textFill}" font-size="11">${escapeXml(shortLabel)}</text>`
     })
     .join('')
-  return `<g><rect x="${x0}" y="${y0}" width="${boxW}" height="${boxH}" rx="6" fill="${tc.legendBg}" stroke="${tc.borderStroke}" stroke-width="1" />${rows}</g>`
+  return `<g class="nf-chart-legend"><rect x="${x0}" y="${y0}" width="${boxW}" height="${boxH}" rx="6" fill="${tc.legendBg}" stroke="${tc.borderStroke}" stroke-width="1" />${rows}</g>`
 }
 
 function renderAxes(
@@ -1018,7 +1211,7 @@ export function renderChartSvg(rawSpec: ChartSpec | Partial<ChartSpec>): {
   const dashAttr = spec.lineStyle === 'dashed' ? ' stroke-dasharray="7 4"' : ''
   const clipId = `nf-clip-${hashSeed(`${spec.type}|${spec.title}|${spec.funcExprs}|${spec.rawData}|${width}x${height}`)}`
 
-  const svgHeader = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" style="width:100%;max-width:${width}px;height:auto;display:block;font-family:Inter,system-ui,sans-serif;"><defs><clipPath id="${clipId}"><rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" /></clipPath></defs>`
+  const svgHeader = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" style="width:100%;max-width:${width}px;height:auto;display:block;font-family:Inter,system-ui,sans-serif;"><defs><style>.nf-chart-legend{transition:opacity .15s ease;}svg:hover .nf-chart-legend{opacity:0;pointer-events:none;}.nf-chart-pt{cursor:crosshair;transition:opacity .12s ease;}.nf-chart-pt:hover{opacity:1;}</style><clipPath id="${clipId}"><rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" /></clipPath></defs>`
 
   // --- 1. FUNCTION PLOTTER (Courbe f(x)) ---
   if (spec.type === 'func') {
@@ -1819,10 +2012,10 @@ export function renderChartSvg(rawSpec: ChartSpec | Partial<ChartSpec>): {
           const dots =
             spec.pointRadius > 0
               ? coords
-                  .map(
-                    (p) =>
-                      `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${spec.pointRadius}" fill="${escapeXml(color)}" />`
-                  )
+                  .map((p, pIdx) => {
+                    const tip = `${multi.seriesNames[sIdx]} (${cats[pIdx]}) : ${formatNum(p.v)}`
+                    return `<circle class="nf-chart-pt" data-nf-tip="${escapeXml(tip)}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${spec.pointRadius}" fill="${escapeXml(color)}"><title>${escapeXml(tip)}</title></circle>`
+                  })
                   .join('')
               : ''
           const valTexts = spec.showValues
@@ -1876,10 +2069,10 @@ export function renderChartSvg(rawSpec: ChartSpec | Partial<ChartSpec>): {
     const dots =
       spec.pointRadius > 0
         ? coords
-            .map(
-              (p) =>
-                `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${spec.pointRadius}" fill="${escapeXml(spec.secondaryColor)}" />`
-            )
+            .map((p, idx) => {
+              const tip = `(${formatNum(ptsData[idx].x)} ; ${formatNum(ptsData[idx].y)})`
+              return `<circle class="nf-chart-pt" data-nf-tip="${escapeXml(tip)}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${spec.pointRadius}" fill="${escapeXml(spec.secondaryColor)}"><title>${escapeXml(tip)}</title></circle>`
+            })
             .join('')
         : ''
     const valTexts = spec.showValues
@@ -1941,10 +2134,16 @@ export function renderChartSvg(rawSpec: ChartSpec | Partial<ChartSpec>): {
 
   const xs = scatterPts.map((p) => p.x)
   const ys = scatterPts.map((p) => p.y)
-  const autoXMin = Math.min(...xs)
-  const autoXMax = Math.max(...xs) === Math.min(...xs) ? Math.min(...xs) + 1 : Math.max(...xs)
-  const autoYMin = Math.min(...ys)
-  const autoYMax = Math.max(...ys) === Math.min(...ys) ? Math.min(...ys) + 1 : Math.max(...ys)
+  const rawMinX = Math.min(...xs)
+  const rawMaxX = Math.max(...xs)
+  const rawMinY = Math.min(...ys)
+  const rawMaxY = Math.max(...ys)
+  const padSpanX = rawMaxX === rawMinX ? 1 : (rawMaxX - rawMinX) * 0.06
+  const padSpanY = rawMaxY === rawMinY ? 1 : (rawMaxY - rawMinY) * 0.08
+  const autoXMin = rawMinX - padSpanX
+  const autoXMax = rawMaxX + padSpanX
+  const autoYMin = rawMinY - padSpanY
+  const autoYMax = rawMaxY + padSpanY
   const xBounds = buildNumericBounds(autoXMin, autoXMax, spec.xMin, spec.xMax)
   const yBounds = buildNumericBounds(autoYMin, autoYMax, spec.yMin, spec.yMax)
   const mapX = (x: number): number =>
@@ -1962,11 +2161,42 @@ export function renderChartSvg(rawSpec: ChartSpec | Partial<ChartSpec>): {
 
   const ptRadius = Math.max(2, spec.pointRadius)
   const dots = scatterPts
-    .map(
-      (pt) =>
-        `<circle cx="${mapX(pt.x).toFixed(1)}" cy="${mapY(pt.y).toFixed(1)}" r="${ptRadius}" fill="${escapeXml(spec.primaryColor)}" fill-opacity="0.9" />`
-    )
+    .map((pt) => {
+      const tip = `(${formatNum(pt.x)} ; ${formatNum(pt.y)})`
+      return `<circle class="nf-chart-pt" data-nf-tip="${escapeXml(tip)}" cx="${mapX(pt.x).toFixed(1)}" cy="${mapY(pt.y).toFixed(1)}" r="${ptRadius}" fill="${escapeXml(spec.primaryColor)}" fill-opacity="0.9"><title>${escapeXml(tip)}</title></circle>`
+    })
     .join('')
+
+  const xBar = xs.reduce((a, b) => a + b, 0) / xs.length
+  const yBar = ys.reduce((a, b) => a + b, 0) / ys.length
+  const gx = mapX(xBar)
+  const gy = mapY(yBar)
+  const gTip = `G(${formatNum(xBar)} ; ${formatNum(yBar)})`
+  const gColor = '#34d399'
+  const meanLinesHtml =
+    spec.showMeanLines && scatterPts.length >= 2
+      ? `<line x1="${gx.toFixed(1)}" y1="${padT}" x2="${gx.toFixed(1)}" y2="${padT + plotH}" stroke="${gColor}" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="4 4" /><line x1="${padL}" y1="${gy.toFixed(1)}" x2="${padL + plotW}" y2="${gy.toFixed(1)}" stroke="${gColor}" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="4 4" />`
+      : ''
+  const gMarker =
+    spec.showMeanPoint && scatterPts.length >= 2
+      ? `<g class="nf-chart-pt" data-nf-tip="${escapeXml(gTip)}"><title>${escapeXml(gTip)}</title><line x1="${(gx - 7).toFixed(1)}" y1="${gy.toFixed(1)}" x2="${(gx + 7).toFixed(1)}" y2="${gy.toFixed(1)}" stroke="${gColor}" stroke-width="1.8" /><line x1="${gx.toFixed(1)}" y1="${(gy - 7).toFixed(1)}" x2="${gx.toFixed(1)}" y2="${(gy + 7).toFixed(1)}" stroke="${gColor}" stroke-width="1.8" /><circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${Math.max(4.5, ptRadius + 1.2)}" fill="${gColor}" fill-opacity="0.35" stroke="#ffffff" stroke-width="1.5" /><text x="${(gx + 9).toFixed(1)}" y="${(gy - 8).toFixed(1)}" fill="${gColor}" font-size="11.5" font-weight="700">G</text></g>`
+      : ''
+  let extremaHtml = ''
+  if (spec.showExtrema && scatterPts.length >= 2) {
+    let minPt = scatterPts[0]
+    let maxPt = scatterPts[0]
+    for (const pt of scatterPts) {
+      if (pt.y < minPt.y) minPt = pt
+      if (pt.y > maxPt.y) maxPt = pt
+    }
+    const minTip = `Min (${formatNum(minPt.x)} ; ${formatNum(minPt.y)})`
+    const maxTip = `Max (${formatNum(maxPt.x)} ; ${formatNum(maxPt.y)})`
+    extremaHtml =
+      `<circle class="nf-chart-pt" data-nf-tip="${escapeXml(minTip)}" cx="${mapX(minPt.x).toFixed(1)}" cy="${mapY(minPt.y).toFixed(1)}" r="${ptRadius + 2.2}" fill="none" stroke="#38bdf8" stroke-width="1.8"><title>${escapeXml(minTip)}</title></circle>` +
+      `<text x="${(mapX(minPt.x) + 7).toFixed(1)}" y="${(mapY(minPt.y) + 12).toFixed(1)}" fill="#38bdf8" font-size="10" font-weight="600">Min</text>` +
+      `<circle class="nf-chart-pt" data-nf-tip="${escapeXml(maxTip)}" cx="${mapX(maxPt.x).toFixed(1)}" cy="${mapY(maxPt.y).toFixed(1)}" r="${ptRadius + 2.2}" fill="none" stroke="#f472b6" stroke-width="1.8"><title>${escapeXml(maxTip)}</title></circle>` +
+      `<text x="${(mapX(maxPt.x) + 7).toFixed(1)}" y="${(mapY(maxPt.y) - 6).toFixed(1)}" fill="#f472b6" font-size="10" font-weight="600">Max</text>`
+  }
 
   const gridY = renderGridAndTicksY(
     padL,
@@ -2002,26 +2232,28 @@ export function renderChartSvg(rawSpec: ChartSpec | Partial<ChartSpec>): {
     spec.yLabel,
     tc
   )
-  const legend =
-    spec.showLegend && reg
-      ? renderLegend(
-          [
-            { label: 'Observations', color: spec.primaryColor },
-            {
-              label: `y = ${formatNum(reg.slope)}x + ${formatNum(reg.intercept)}`,
-              color: spec.secondaryColor
-            }
-          ],
-          width,
-          padT,
-          tc
-        )
-      : ''
+  const legendItems: Array<{ label: string; color: string }> = [
+    { label: 'Observations', color: spec.primaryColor }
+  ]
+  if (spec.showMeanPoint && scatterPts.length >= 2) {
+    legendItems.push({ label: `G(${formatNum(xBar)} ; ${formatNum(yBar)})`, color: gColor })
+  }
+  if (reg) {
+    legendItems.push({
+      label: `y = ${formatNum(reg.slope)}x + ${formatNum(reg.intercept)}`,
+      color: spec.secondaryColor
+    })
+  }
+  const legend = spec.showLegend ? renderLegend(legendItems, width, padT, tc) : ''
 
-  const svg = `${svgHeader}${axes}${gridY}${gridX}<g clip-path="url(#${clipId})">${regLine}${dots}</g>${legend}</svg>`
+  const svg = `${svgHeader}${axes}${gridY}${gridX}<g clip-path="url(#${clipId})">${meanLinesHtml}${regLine}${dots}${extremaHtml}${gMarker}</g>${legend}</svg>`
+  const gText =
+    scatterPts.length >= 2
+      ? `<strong>G(${formatNum(xBar)} ; ${formatNum(yBar)})</strong>`
+      : ''
   const statsHtml = reg
-    ? `y = <strong>${formatNum(reg.slope)}x ${reg.intercept >= 0 ? '+' : '-'} ${formatNum(Math.abs(reg.intercept))}</strong> · r = ${reg.r.toFixed(3)} · R² = <strong>${reg.r2.toFixed(3)}</strong>`
-    : `n = ${scatterPts.length} points`
+    ? `${gText} · y = <strong>${formatNum(reg.slope)}x ${reg.intercept >= 0 ? '+' : '-'} ${formatNum(Math.abs(reg.intercept))}</strong> · r = ${reg.r.toFixed(3)} · R² = <strong>${reg.r2.toFixed(3)}</strong>`
+    : gText || `n = ${scatterPts.length} points`
   return { svg, statsHtml }
 }
 

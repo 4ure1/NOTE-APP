@@ -107,7 +107,8 @@ describe('réception des messages des aperçus', () => {
       { type: 'OPEN_PDF_PAGE', href: 'a.pdf' },
       { type: 'NF_SHORTCUT', actionId: 'toggle-outline' },
       { type: 'HTML_TOGGLE_FULLSCREEN' },
-      { type: 'NF_SAVE_SHAPE', shape: {} }
+      { type: 'NF_SAVE_SHAPE', shape: {} },
+      { type: 'NF_INLINE_REQUEST', id: 'g1', prefix: 'abc', suffix: '' }
     ]) {
       expect(receivePreviewMessage(event(sent(data), f.contentWindow))).toBeNull()
     }
@@ -126,6 +127,27 @@ describe('réception des messages des aperçus', () => {
     expect(isPreviewToken(issuePreviewToken())).toBe(true)
     expect(isPreviewToken('')).toBe(false)
     expect(isPreviewToken(undefined)).toBe(false)
+  })
+
+  it('jetons : les rendus d’un aperçu ne font pas expirer le jeton d’un autre', () => {
+    // Plein écran figé pendant que l'aperçu caché dessous se rend à chaque pause de frappe
+    const fullscreen = issuePreviewToken('fullscreen')
+    for (let i = 0; i < 500; i++) issuePreviewToken('workspace-1')
+    expect(isPreviewToken(fullscreen)).toBe(true)
+    // Le même aperçu, lui, ne garde que ses derniers rendus
+    for (let i = 0; i < 50; i++) issuePreviewToken('fullscreen')
+    expect(isPreviewToken(fullscreen)).toBe(false)
+  })
+
+  it('jetons : un aperçu non rendu depuis longtemps est oublié en premier', () => {
+    const old = issuePreviewToken('ancien')
+    let kept = ''
+    for (let i = 0; i < 20; i++) {
+      issuePreviewToken('autre-' + i)
+      kept = issuePreviewToken('garde')
+    }
+    expect(isPreviewToken(old)).toBe(false)
+    expect(isPreviewToken(kept)).toBe(true)
   })
 
   it('note affichée par une iframe', () => {

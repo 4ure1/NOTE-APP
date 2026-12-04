@@ -71,7 +71,9 @@ describe('pdfAnnotations', () => {
         isHtml: true
       })
 
-      expect(html).toContain('<div class="callout callout-info" data-pdf-quote="true">')
+      // Encadré du thème (.note + .label), pas .callout qui n'existe pas dans le thème
+      expect(html).toContain('<div class="note" data-pdf-quote="true">')
+      expect(html).toContain('<span class="label">Extrait PDF — ')
       expect(html).toContain('<a href="cours-poo.pdf#page=14">cours-poo.pdf (p. 14)</a>')
       expect(html).toContain('<p>Le polymorphisme est un principe fondamental.</p>')
     })
@@ -137,12 +139,30 @@ describe('pdfAnnotations', () => {
   })
 
   describe('insertQuoteIntoNoteContent', () => {
-    it('insère proprement avant </body> dans une note HTML', () => {
+    it('insère avant </body> dans une note HTML simple', () => {
       const html = '<!DOCTYPE html><html><body><p>Hello</p></body></html>'
-      const block = '<div class="callout">Extrait</div>'
+      const block = '<div class="note">Extrait</div>'
       const result = insertQuoteIntoNoteContent(html, block, true)
       expect(result).toBe(
-        '<!DOCTYPE html><html><body><p>Hello</p>  <div class="callout">Extrait</div>\n</body></html>'
+        '<!DOCTYPE html><html><body><p>Hello</p><div class="note">Extrait</div>\n\n</body></html>'
+      )
+    })
+
+    it('insère avant le pied de page, avec la même indentation', () => {
+      const html =
+        '<body>\n<div class="container">\n  <p>Cours</p>\n\n  <footer>Fiche</footer>\n</div>\n</body>'
+      const block = '<div class="note">\n  <p>Extrait</p>\n</div>'
+      expect(insertQuoteIntoNoteContent(html, block, true)).toBe(
+        '<body>\n<div class="container">\n  <p>Cours</p>\n\n' +
+          '  <div class="note">\n    <p>Extrait</p>\n  </div>\n\n  <footer>Fiche</footer>\n</div>\n</body>'
+      )
+    })
+
+    it('sans pied de page : dans le conteneur, avant son </div> final', () => {
+      const html = '<body>\n<div class="container">\n  <p>Cours</p>\n</div>\n</body>'
+      const result = insertQuoteIntoNoteContent(html, '<div class="note">X</div>', true)
+      expect(result).toBe(
+        '<body>\n<div class="container">\n  <p>Cours</p>\n<div class="note">X</div>\n\n</div>\n</body>'
       )
     })
 

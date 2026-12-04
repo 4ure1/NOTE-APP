@@ -214,7 +214,26 @@ const api = {
   getPdfAnnotations: (pdfRelativePath: string) =>
     ipcRenderer.invoke('get-pdf-annotations', pdfRelativePath),
   savePdfAnnotations: (pdfRelativePath: string, annotations: any[]) =>
-    ipcRenderer.invoke('save-pdf-annotations', pdfRelativePath, annotations)
+    ipcRenderer.invoke('save-pdf-annotations', pdfRelativePath, annotations),
+  getInlineAiConfig: () => ipcRenderer.invoke('get-inline-ai-config'),
+  saveInlineAiConfig: (patch: Record<string, unknown>) =>
+    ipcRenderer.invoke('save-inline-ai-config', patch),
+  aiInlineComplete: (req: { prefix: string; suffix: string; language: string; filePath?: string }) =>
+    ipcRenderer.invoke('ai-inline-complete', req),
+  copilotLspStatus: () => ipcRenderer.invoke('copilot-lsp-status'),
+  copilotLspSignIn: () => ipcRenderer.invoke('copilot-lsp-signin'),
+  copilotLspConfirm: (userCode: string) => ipcRenderer.invoke('copilot-lsp-confirm', userCode),
+  copilotLspSignOut: () => ipcRenderer.invoke('copilot-lsp-signout'),
+  listExtensions: () => ipcRenderer.invoke('list-extensions'),
+  scanVscodeExtensions: () => ipcRenderer.invoke('scan-vscode-extensions'),
+  importVsixDialog: () => ipcRenderer.invoke('import-vsix-dialog'),
+  importExtensionFolderDialog: () => ipcRenderer.invoke('import-extension-folder-dialog'),
+  importVscodeFolder: (folderPath: string) => ipcRenderer.invoke('import-vscode-folder', folderPath),
+  toggleExtension: (id: string, enabled: boolean) =>
+    ipcRenderer.invoke('toggle-extension', id, enabled),
+  deleteExtension: (id: string) => ipcRenderer.invoke('delete-extension', id),
+  createCustomExtension: (input: { name: string; description: string; kind: string; payload: string }) =>
+    ipcRenderer.invoke('create-custom-extension', input)
 }
 
 // Seule l'API métier est exposée : pas d'accès générique à ipcRenderer ni à process.env

@@ -39,6 +39,7 @@ export interface FormatToolbarOptions {
   /** Actions mathématiques sur la sélection ou ouverture de la palette Maths & Stats. */
   math?: {
     onWrap: (kind: 'sup' | 'sub' | 'bar' | 'frac', selectedText: string) => void
+    onInsertSymbol?: (tex: string, label?: string) => void
     onOpenPalette: (anchor: { left: number; top: number }) => void
   }
 }
@@ -583,6 +584,12 @@ export function installFormatToolbar(doc: Document, options: FormatToolbarOption
       b.appendChild(button('x<sub>n</sub>', 'Mettre en indice', () => runWrap('sub')))
       b.appendChild(button('x&#772;', 'Mettre une barre au-dessus', () => runWrap('bar')))
       b.appendChild(button('a/b', 'Mettre en fraction (haut → bas)', () => runWrap('frac')))
+      b.appendChild(
+        button('&times;', 'Insérer le signe de multiplication ×', () => {
+          hide()
+          if (mathApi.onInsertSymbol) mathApi.onInsertSymbol('\\times', '×')
+        })
+      )
       const mathBtn = button(
         '&Sigma; Maths &#9662;',
         'Choisir un élément mathématique / statistique (Ctrl+G)',

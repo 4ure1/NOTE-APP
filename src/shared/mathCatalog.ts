@@ -994,7 +994,7 @@ export const MATH_CATALOG: MathCatalogItem[] = [
     'Multiplier ×',
     '×',
     'Opérateurs & Logique',
-    'multiplier fois croix produit',
+    'multiplier multiplication fois croix produit *',
     'Signe de multiplication ×',
     '\\times'
   ),

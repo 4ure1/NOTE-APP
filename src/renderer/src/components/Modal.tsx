@@ -73,6 +73,8 @@ export default function Modal({
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
+          // Le panneau prend le focus à l'ouverture (clavier) : pas de contour bleu de focus autour
+          outline: 'none',
           ...panelStyle
         }}
       >
